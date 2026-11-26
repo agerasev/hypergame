@@ -68,6 +68,10 @@ impl Pose {
         }
         Ok(self)
     }
+
+    pub(crate) fn apply_vector(self, vector: [f64; 4]) -> [f64; 4] {
+        self.0.apply_vector(vector.into()).into()
+    }
 }
 
 #[cfg(test)]
