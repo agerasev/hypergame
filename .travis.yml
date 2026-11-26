@@ -1,0 +1,8 @@
+language: rust
+os: linux
+dist: jammy
+rust: stable
+
+script:
+  - cargo fmt --all -- --check
+  - cargo test --workspace --all-targets
