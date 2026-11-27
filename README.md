@@ -10,7 +10,7 @@ its blue color, and stars show through the dark sky at night.
 From the repository root, run
 
 ```sh
-cargo run --release -- --config hearth.toml
+cargo run --release -- --config config.toml
 ```
 
 Walk with WASD or the arrow keys. Left-drag to look, or press Tab to capture
@@ -26,7 +26,7 @@ You can keep walking and turning during the jump.
 
 ## Configuring a world
 
-Pass a TOML file with `--config` on every launch. Copy [hearth.toml](hearth.toml)
+Pass a TOML file with `--config` on every launch. Copy [config.toml](config.toml)
 to make another world. Each setting is required, and the game reports missing or
 unknown fields at startup. Colors are linear RGB. Distances and speeds use
 curvature radii and seconds.
@@ -160,7 +160,7 @@ nearby mesh origin.
 ```sh
 cargo test
 WGPU_BACKEND=vulkan cargo test -- --ignored --test-threads=1 --nocapture
-cargo run -- --config hearth.toml --smoke
+cargo run -- --config config.toml --smoke
 ```
 
 GPU checks read back projected triangles, check occlusion between meshes and
