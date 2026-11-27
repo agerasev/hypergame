@@ -993,6 +993,7 @@ dependencies = [
  "futures",
  "serde",
  "toml",
+ "vecmat",
  "wgame",
  "wgpu",
  "winit",

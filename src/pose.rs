@@ -72,6 +72,12 @@ impl Pose {
     pub(crate) fn apply_vector(self, vector: [f64; 4]) -> [f64; 4] {
         self.0.apply_vector(vector.into()).into()
     }
+
+    /// Exact spatial half-turn about a ground tile axis.
+    pub(crate) fn half_turn([x, y, z]: [f64; 3]) -> Result<Self> {
+        let pair = vecmat::QuaternionPair::from_array([0.0, x, y, z, 0.0, 0.0, 0.0, 0.0]);
+        Self::checked(Isometry::from_pair(pair).context("invalid half-turn axis")?)
+    }
 }
 
 #[cfg(test)]
