@@ -18,7 +18,8 @@ use wgpu::util::DeviceExt;
 use crate::pose::Pose;
 use crate::{
     atmosphere::{AirBindings, Atmosphere},
-    world::{AmbientLight, Material, Objects, Sun},
+    config::AmbientLight,
+    world::{Material, Objects, Sun},
 };
 
 pub(crate) struct Shader {

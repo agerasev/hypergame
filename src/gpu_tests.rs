@@ -1,7 +1,8 @@
 use crate::{
+    config::AmbientLight,
     pose::Pose,
     projection::{self, Drawing},
-    world::{self, AmbientLight, InfinitePlane, Material, Object, Objects, Sun},
+    world::{self, InfinitePlane, Material, Object, Objects, Sun},
 };
 use anyhow::Result;
 use futures::executor::block_on;
