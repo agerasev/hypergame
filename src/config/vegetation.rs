@@ -25,15 +25,7 @@ pub(crate) struct Ecology {
 #[serde(deny_unknown_fields)]
 pub(crate) struct BiomeProfile {
     pub peak_density: f64,
-    pub peak_radius: f64,
-    pub half_width: f64,
-    pub size: SizeProfile,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SizeProfile {
-    pub peak: [f64; 2],
+    pub peak_size: [f64; 2],
     pub peak_radius: f64,
     pub half_width: f64,
 }
@@ -131,18 +123,6 @@ fn valid_size_range([low, high]: [f64; 2]) -> bool {
     0.0 <= low && low <= high && high <= 1.0
 }
 
-fn validate_gaussian(peak_radius: f64, half_width: f64) -> Result<()> {
-    ensure!(
-        peak_radius.is_finite() && peak_radius >= 0.0,
-        "peak_radius must be finite and nonnegative"
-    );
-    ensure!(
-        positive(half_width),
-        "half_width must be finite and positive"
-    );
-    Ok(())
-}
-
 fn valid_density(density: f64) -> bool {
     (0.0..=f64::from(u32::MAX)).contains(&(density * std::f64::consts::FRAC_PI_2))
 }
@@ -167,12 +147,19 @@ impl BiomeProfile {
             valid_density(self.peak_density),
             "peak_density must give a finite, nonnegative count that fits a pentagon"
         );
-        validate_gaussian(self.peak_radius, self.half_width)?;
         ensure!(
-            valid_size_range(self.size.peak),
-            "size.peak must be an ordered interval in [0, 1]"
+            valid_size_range(self.peak_size),
+            "peak_size must be an ordered interval in [0, 1]"
         );
-        validate_gaussian(self.size.peak_radius, self.size.half_width).context("size")
+        ensure!(
+            self.peak_radius.is_finite() && self.peak_radius >= 0.0,
+            "peak_radius must be finite and nonnegative"
+        );
+        ensure!(
+            positive(self.half_width),
+            "half_width must be finite and positive"
+        );
+        Ok(())
     }
 }
 
@@ -242,20 +229,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn size_profiles_validate_their_own_range_radius_and_width() -> Result<()> {
+    fn biome_profiles_validate_size_ranges_and_shared_radius_and_width() -> Result<()> {
         let mut biome = BiomeProfile {
             peak_density: 2.0,
             peak_radius: 1.0,
             half_width: 0.5,
-            size: SizeProfile {
-                peak: [0.6, 0.6],
-                peak_radius: 0.0,
-                half_width: 2.0,
-            },
+            peak_size: [0.6, 0.6],
         };
         biome.validate()?;
         for range in [[0.7, 0.3], [-0.1, 0.5], [0.0, 1.1], [0.0, f64::NAN]] {
-            biome.size.peak = range;
+            biome.peak_size = range;
             assert!(biome.validate().is_err());
             assert!(
                 Ecology {
@@ -266,15 +249,15 @@ mod tests {
                 .is_err()
             );
         }
-        biome.size.peak = [0.0, 1.0];
+        biome.peak_size = [0.0, 1.0];
         for (radius, width) in [
             (-0.1, 1.0),
             (f64::INFINITY, 1.0),
             (1.0, 0.0),
             (1.0, f64::NAN),
         ] {
-            biome.size.peak_radius = radius;
-            biome.size.half_width = width;
+            biome.peak_radius = radius;
+            biome.half_width = width;
             assert!(biome.validate().is_err());
         }
         Ok(())

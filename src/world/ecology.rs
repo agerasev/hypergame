@@ -67,19 +67,13 @@ impl Biomes {
     }
 }
 
-fn gaussian(radius: f64, peak_radius: f64, half_width: f64) -> f64 {
-    let offset = (radius - peak_radius) / half_width;
-    (-offset.powi(2)).exp2()
-}
-
 impl BiomeProfile {
     fn at(self, radius: f64, floor: Ecology) -> (f64, [f64; 2]) {
-        let density_weight = gaussian(radius, self.peak_radius, self.half_width);
-        let density =
-            floor.night_density + (self.peak_density - floor.night_density) * density_weight;
-        let size_weight = gaussian(radius, self.size.peak_radius, self.size.half_width);
+        let offset = (radius - self.peak_radius) / self.half_width;
+        let weight = (-offset.powi(2)).exp2();
+        let density = floor.night_density + (self.peak_density - floor.night_density) * weight;
         let size = std::array::from_fn(|i| {
-            (1.0 - size_weight) * floor.night_size[i] + size_weight * self.size.peak[i]
+            (1.0 - weight) * floor.night_size[i] + weight * self.peak_size[i]
         });
         (density, size)
     }
@@ -88,7 +82,6 @@ impl BiomeProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::vegetation::SizeProfile;
 
     const EMPTY: SunVegetation = SunVegetation {
         deciduous: None,
@@ -99,11 +92,7 @@ mod tests {
         peak_density: 25.0,
         peak_radius: 2.0,
         half_width: 1.0,
-        size: SizeProfile {
-            peak: [0.625, 1.0],
-            peak_radius: 2.5,
-            half_width: 0.5,
-        },
+        peak_size: [0.625, 1.0],
     };
     const FLOOR: Ecology = Ecology {
         night_density: 1.0,
@@ -122,17 +111,16 @@ mod tests {
     }
 
     #[test]
-    fn density_and_size_follow_their_own_rings_in_every_direction() -> Result<()> {
+    fn density_and_size_follow_the_same_ring_in_every_direction() -> Result<()> {
         let shifted_noon = Pose::identity().move_local([1.2, 0.8, 0.0], [0.0; 3], 1.0)?;
         let tile = shifted_noon.move_local([0.6, 0.3, 0.0], [0.0, 0.0, 0.4], 1.0)?;
         let noon_to_tile = tile.inverse()?.chain(&shifted_noon)?;
         let biomes = Biomes::new([(shifted_noon, pines(RING))])?.in_frame(tile)?;
-        for (r, density, size_weight) in [
-            (0.0_f64, 2.5, 2.0_f64.powi(-25)),
-            (1.0, 13.0, 1.0 / 512.0),
-            (2.0, 25.0, 0.5),
-            (2.5, 1.0 + 24.0 * 2.0_f64.powf(-0.25), 1.0),
-            (3.0, 13.0, 0.5),
+        for (r, density, lo, hi) in [
+            (0.0_f64, 2.5, 0.15625, 0.296875),
+            (1.0, 13.0, 0.375, 0.625),
+            (2.0, 25.0, 0.625, 1.0),
+            (3.0, 13.0, 0.375, 0.625),
         ] {
             for bearing in [0.0_f64, 0.9, 2.7] {
                 let root = noon_to_tile.apply_vector([
@@ -141,10 +129,10 @@ mod tests {
                     -r.sinh() * bearing.sin(),
                     0.0,
                 ]);
-                let (d, [lo, hi]) = biomes.at(root, Species::Pine, FLOOR);
+                let (d, size) = biomes.at(root, Species::Pine, FLOOR);
                 close(d, density);
-                close(lo, 0.125 + 0.5 * size_weight);
-                close(hi, 0.25 + 0.75 * size_weight);
+                close(size[0], lo);
+                close(size[1], hi);
             }
         }
         Ok(())
@@ -168,19 +156,12 @@ mod tests {
     #[test]
     fn overlapping_profiles_take_each_maximum_and_preserve_night_ranges() -> Result<()> {
         let narrow = pines(BiomeProfile {
-            size: SizeProfile {
-                peak_radius: 0.0,
-                peak: [0.75, 0.75],
-                ..RING.size
-            },
+            peak_radius: 0.0,
+            peak_size: [0.75, 0.75],
             ..RING
         });
         let wide = pines(BiomeProfile {
             peak_radius: 0.0,
-            size: SizeProfile {
-                peak_radius: 0.0,
-                ..RING.size
-            },
             ..RING
         });
         let noon = Pose::identity();
@@ -194,11 +175,8 @@ mod tests {
         assert_eq!(Biomes::new([])?.at(root, Species::Pine, FLOOR), night);
         // A biome can explicitly grow smaller plants at its center than in the night.
         let dwarf = pines(BiomeProfile {
-            size: SizeProfile {
-                peak: [0.0625; 2],
-                peak_radius: 0.0,
-                ..RING.size
-            },
+            peak_size: [0.0625; 2],
+            peak_radius: 0.0,
             ..RING
         });
         assert_eq!(

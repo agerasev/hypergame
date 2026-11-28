@@ -103,27 +103,23 @@ color. Pines have a `bark` color and three foliage tiers named `foliage.lower`,
 Each Sun has a permanent noon at the foot of its perpendicular to Earth.
 As you walk away, its disk shrinks and approaches the horizon.
 
-Each Sun owns a `[suns.vegetation]` table with separate density and size
-profiles for each species it supports. Omit a species to give it no
+Each Sun owns a `[suns.vegetation]` table with one Gaussian ground-distance
+profile for each species it supports. Omit a species to give it no
 contribution from that Sun, or set `vegetation = {}` on a Sun with no biome.
 In deep night the shared `night_density` and `night_size` leave occasional
 tufts of grass and rarer small pines. [Vegetation model](src/world/ecology.rs)
 
-Each profile sets the expected plants per square curvature radius at ground
-distance `r` from that Sun's noon point. The Gaussian density is
-`night_density + (peak_density − night_density) × 2^(−((r − peak_radius) / half_width)²)`.
-`peak_radius = 0` centers a biome at noon. A positive radius forms a ring.
-One `half_width` on either side of the peak, density is halfway back to the
-night floor. The warm Sun's pine belt peaks at `4.25R` and reaches half its
-excess density at `3R` and `5.5R`.
+At ground distance `r` from noon, the weight
+`2^(−((r − peak_radius) / half_width)²)` interpolates the expected number
+of plants per square curvature radius from `night_density` to `peak_density`.
+The same weight interpolates both ends of the size range from `night_size`
+to `peak_size`. Each plant draws its scale uniformly from that local range.
+A scale of 1 uses the species' full mesh.
 
-The nested `size` table has its own `peak_radius` and `half_width`.
-At the size peak, a plant draws its scale uniformly from `size.peak`.
-A scale of 1 uses the species' full mesh. Both endpoints of the range
-follow the size Gaussian back toward that species' `ecology.night_size`.
-For example, `size = { peak = [0.65, 1.0], peak_radius = 4.25, half_width = 1.0 }`
-puts the largest pines on a ring at `4.25R`. At `3.25R` and `5.25R`
-each endpoint is halfway to its night value. Where biomes overlap, the
+`peak_radius = 0` centers the biome at noon. For example, a pine belt with
+`peak_radius = 1.5` and `half_width = 0.5` reaches its peak density and
+peak size range at `1.5R`. At `1R` and `2R`, density and both size bounds
+are halfway between their night and peak values. Where biomes overlap, the
 species uses the highest local density, the highest lower size bound, and
 the highest upper size bound. Lighting has no effect on these distributions.
 
