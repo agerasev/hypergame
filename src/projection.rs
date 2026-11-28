@@ -119,8 +119,8 @@ pub(crate) fn shader(
         "
         )
     };
-    let mut config = ShaderConfig {
-        module_source: format!(
+    let mut config = ShaderConfig::default()
+        .module_source(format!(
             "const MAX_SUNS: u32 = {MAX_SUNS}u;\nconst SURFACES_PER_BATCH: u32 = {SURFACES_PER_BATCH}u;\n{}",
             concat!(
                 include_str!("projection.wgsl"),
@@ -129,28 +129,24 @@ pub(crate) fn shader(
                 "\n",
                 include_str!("atmosphere.wgsl")
             )
-        ),
-        varying: Varyings::bindings(),
-        vertex_source: surface_vertex("placed"),
-        fragment_color_source: format!(
+        ))
+        .varying(Varyings::bindings())
+        .vertex_source(surface_vertex("placed"))
+        .fragment_color_source(format!(
             "let linear = display_linear(color.rgb * illuminate(input) + air_to_surface(input.eye_point)); color = vec4<f32>({display}, color.a);"
-        ),
-        ..Default::default()
-    };
+        ));
     let air = AirBindings::new(device, atmosphere, suns)?;
     let layouts = [light.layout.clone(), air.layout.clone()];
     let shapes = library.shapes().state();
-    let sky_config = ShaderConfig {
-        vertex_source: "
+    let sky_config = config.clone()
+        .vertex_source("
             let ndc = vertex.position.xy;
             output.position = vec4<f32>(ndc, 1.0, 1.0);
             output.eye_point = vec4<f32>(ndc.x/view_matrix[0][0], ndc.y/view_matrix[1][1], -1.0, 0.0);
-        ".into(),
-        fragment_color_source: format!(
+        ")
+        .fragment_color_source(format!(
             "let linear = display_linear(color.rgb + air_glow(input.eye_point.xyz, 0.0)); color = vec4<f32>({display}, 1.0);"
-        ),
-        ..config.clone()
-    };
+        ));
     let sky = MeshShader::new(shapes, sky_config, &layouts)?;
     let surface_shaders = |mut surface: ShaderConfig| -> Result<_> {
         let global = MeshShader::new(shapes, surface.clone(), &layouts)?;
@@ -172,20 +168,20 @@ pub(crate) fn shader(
         tile_cache: TileCache::default(),
         plane,
         tile_plane,
-        plane_quad: plane_quad(library),
+        plane_quad: plane_quad(library)?,
         light,
     })
 }
 
-fn plane_quad(library: &Library) -> Polygon {
+fn plane_quad(library: &Library) -> Result<Polygon> {
     let shapes = library.shapes();
     let vertices = [(-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (1.0, 1.0)]
         .map(|(x, y)| Vertex::new(Vec4::new(x, y, 0.0, 1.0), Vec3::Z).with_normal(Vec3::ZERO));
-    shapes.mesh(Mesh::from_arrays(
+    Ok(shapes.mesh(Mesh::from_arrays(
         shapes.state(),
         &vertices,
         Some(&[0, 1, 2, 0, 2, 3]),
-    ))
+    )?))
 }
 
 fn projective_pair(map: Pose) -> Result<[Vec4; 2]> {

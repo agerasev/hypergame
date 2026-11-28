@@ -146,7 +146,7 @@ pub(super) fn mesh_with_normals(
         })
         .collect::<Result<Vec<_>>>()?;
     let shapes = library.shapes();
-    Ok(shapes.mesh(Mesh::from_arrays(shapes.state(), &vertices, Some(indices))))
+    Ok(shapes.mesh(Mesh::from_arrays(shapes.state(), &vertices, Some(indices))?))
 }
 
 // SplitMix64. Each tile has a separate stream independent of visit order.

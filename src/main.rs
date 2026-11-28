@@ -1,19 +1,22 @@
 //! First-person navigation through a world of hyperbolic triangle meshes.
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    pin::pin,
+};
 
 use anyhow::{Context, Result, bail, ensure};
+use futures::future::{Either, select};
 use wgame::{
     Library, Window, WindowConfig,
     app::time::Instant,
-    canvas::{Button, CanvasInput, Event, Key},
     gfx::{Camera, Target, types::color},
 };
-use winit::{event::WindowEvent, window::CursorGrabMode};
 
 mod atmosphere;
 mod config;
 #[cfg(test)]
 mod gpu_tests;
+mod input;
 mod pose;
 mod projection;
 mod readout;
@@ -82,86 +85,6 @@ impl Game {
     }
 }
 
-struct MouseCapture<'a> {
-    window: &'a wgame::app::RawWindow,
-    active: bool,
-}
-
-impl MouseCapture<'_> {
-    fn set(&mut self, active: bool) -> Result<()> {
-        if active == self.active {
-            return Ok(());
-        }
-        if active {
-            self.window
-                .set_cursor_grab(CursorGrabMode::Locked)
-                .or_else(|_| self.window.set_cursor_grab(CursorGrabMode::Confined))?;
-        } else {
-            self.window.set_cursor_grab(CursorGrabMode::None)?;
-        }
-        self.window.set_cursor_visible(!active);
-        self.active = active;
-        Ok(())
-    }
-}
-
-impl Drop for MouseCapture<'_> {
-    fn drop(&mut self) {
-        if let Err(error) = self.set(false) {
-            eprintln!("Unable to release mouse capture: {error}");
-        }
-    }
-}
-
-/// Stay responsive to close and focus events without requesting drawable frames.
-async fn wait_for_focus(window: &mut Window<'_>) -> bool {
-    let mut events = window.input();
-    while !window.raw().has_focus() {
-        window.wait_for_update(None).await;
-        while let Some(event) = events.try_next() {
-            if matches!(event, WindowEvent::CloseRequested | WindowEvent::Destroyed) {
-                return false;
-            }
-        }
-        if events.is_terminated() {
-            return false;
-        }
-    }
-    true
-}
-
-fn motion(
-    input: &CanvasInput,
-    size: (u32, u32),
-    look: bool,
-    sensitivity: f64,
-) -> ([f64; 2], [f64; 2]) {
-    if !input.focused {
-        return ([0.0; 2], [0.0; 2]);
-    }
-    let held = |c| input.key_down(Key::Character(c));
-    let axis = |positive, negative| f64::from(positive) - f64::from(negative);
-    let axes = [
-        axis(
-            held('d') || input.key_down(Key::ArrowRight),
-            held('a') || input.key_down(Key::ArrowLeft),
-        ),
-        axis(
-            held('w') || input.key_down(Key::ArrowUp),
-            held('s') || input.key_down(Key::ArrowDown),
-        ),
-    ];
-    let angles = if look {
-        [
-            -sensitivity * f64::from(input.relative_motion.x) / f64::from(size.0),
-            -sensitivity * f64::from(input.relative_motion.y) / f64::from(size.1),
-        ]
-    } else {
-        [0.0; 2]
-    };
-    (axes, angles)
-}
-
 async fn run(
     mut window: Window<'_>,
     path: PathBuf,
@@ -169,123 +92,63 @@ async fn run(
     patch: world::Patch,
     smoke: bool,
 ) -> Result<()> {
+    let mut input = input::Input::new(&window);
     let graphics = window.graphics().clone();
     eprintln!("Adapter: {:?}", graphics.adapter().get_info());
     let library = Library::new(&graphics);
     let mut game = Game::new(&library, &config, patch, None)?;
     let mut fov = View::tan_half_fov(game.view.fov_degrees);
     let raw = window.raw();
-    let mut capture = MouseCapture {
-        window: raw,
-        active: false,
-    };
     let initial_size = raw.inner_size();
     let mut size = (initial_size.width.max(1), initial_size.height.max(1));
+    let mut camera_params = (size, fov, game.view.near_distance);
     let mut camera = Camera::new(
         &graphics,
         projection::camera_matrix(size, fov, game.view.near_distance),
     );
     let mut previous = Instant::now();
     let mut readout = readout::FrameReadout::new(previous);
-    let mut first_frame = true;
-    let mut resuming = false;
     let mut blocked = false;
     let mut smoke_frames = 0;
     let mut smoke_resized = false;
     let mut smoke_jumped = false;
 
-    loop {
-        if resuming {
-            if !wait_for_focus(&mut window).await {
-                return Ok(());
+    let mut presented = false;
+    let mut paused = false;
+    while let Some(focused) = input.read_focus() {
+        // Wayland needs the initial buffer before it can grant keyboard focus.
+        if !smoke && presented && !focused {
+            if !paused {
+                input.set_grabbed(&window, false)?;
+                raw.set_title("Hypergame | Paused");
+                paused = true;
             }
-            raw.set_title("Hypergame");
+            input.wait_for_focus_or_close().await;
+            continue;
         }
-        let Some(mut frame) = window.next_frame().await? else {
+        let (actions, [mut strafe, mut forward]) = input.read();
+        if actions.quit {
             break;
-        };
-        let frame_size = frame.size();
-        if frame_size.0 == 0 || frame_size.1 == 0 {
-            frame.discard();
-            continue;
         }
-        let first = std::mem::take(&mut first_frame);
-        let input = frame.input();
-        if !smoke && !input.window_focused {
-            capture.set(false)?;
-            raw.set_title("Hypergame | Paused");
-            if first {
-                // Wayland needs an initial buffer to map the window and grant focus.
-                frame.clear(color::BLACK);
-                game.drawing.draw(&mut frame, &camera);
-                frame.present();
-            } else {
-                frame.discard();
-            }
-            resuming = true;
-            continue;
-        }
-        // Focus can leave and return between two frames. Only dispatch events
-        // from the latest focused interval and skip its accumulated look motion.
-        let resumed =
-            std::mem::take(&mut resuming) || input.events.contains(&Event::Focused(false));
         let now = Instant::now();
-        let mut events = input.events.as_slice();
-        if resumed {
-            capture.set(false)?;
+        if paused || actions.lost_focus {
+            input.set_grabbed(&window, false)?;
             previous = now;
             readout = readout::FrameReadout::new(now);
-            if let Some(i) = events.iter().rposition(|e| matches!(e, Event::Focused(_))) {
-                events = &events[i + 1..];
+            if paused {
+                raw.set_title("Hypergame");
+                paused = false;
             }
         }
         let elapsed = (now - previous).as_secs_f64();
         previous = now;
-        let mut suppress_look = resumed;
-        let mut reload = false;
-        let mut jump = false;
-        let mut scroll = 0.0;
-        for event in events {
-            match event {
-                Event::Key {
-                    key: Key::Escape,
-                    pressed: true,
-                    repeat: false,
-                } => {
-                    frame.discard();
-                    ensure!(!smoke, "smoke test interrupted after {smoke_frames} frames");
-                    return Ok(());
-                }
-                Event::Key {
-                    key: Key::Character('r'),
-                    pressed: true,
-                    repeat: false,
-                } => reload = true,
-                Event::Key {
-                    key: Key::Space,
-                    pressed: true,
-                    repeat: false,
-                } => jump = true,
-                Event::Key {
-                    key: Key::Tab,
-                    pressed: true,
-                    repeat: false,
-                } => {
-                    if let Err(error) = capture.set(!capture.active) {
-                        eprintln!("Unable to toggle mouse capture: {error}");
-                    }
-                    suppress_look = true;
-                }
-                Event::Cancelled => {
-                    suppress_look = true;
-                    jump = false;
-                }
-                Event::Scroll(delta) => scroll += f64::from(delta.y),
-                _ => {}
-            }
+        if actions.toggle_grab
+            && let Err(error) = input.toggle_grab(&window)
+        {
+            eprintln!("Unable to toggle mouse capture: {error}");
         }
         let old_view = game.view;
-        if reload || (smoke && smoke_frames == 5) {
+        if actions.reload || (smoke && smoke_frames == 5) {
             let before = game.walker;
             match game.reload(&library, &path) {
                 Ok(()) => {
@@ -321,10 +184,9 @@ async fn run(
         } else {
             elapsed.min(view.max_frame_seconds)
         };
-        let look = !suppress_look && (capture.active || input.button_down(Button::Primary));
-        let ([mut strafe, mut forward], [mut yaw, mut pitch]) =
-            motion(input, frame_size, look, view.look_sensitivity);
-        jump &= input.focused;
+        let mut yaw = -view.look_sensitivity * actions.look.x / f64::from(size.0);
+        let mut pitch = -view.look_sensitivity * actions.look.y / f64::from(size.1);
+        let mut jump = actions.jump;
         if smoke && smoke_frames == 1 {
             strafe = 1.0;
             forward = 1.0;
@@ -359,21 +221,36 @@ async fn run(
                 blocked = true;
             }
         }
-        let next_fov = if view.fov_degrees != old_view.fov_degrees {
+        fov = if view.fov_degrees != old_view.fov_degrees {
             View::tan_half_fov(view.fov_degrees)
         } else {
-            (fov * (-view.zoom_sensitivity * scroll).exp()).clamp(
+            (fov * (-view.zoom_sensitivity * actions.scroll).exp()).clamp(
                 View::tan_half_fov(view.min_fov_degrees),
                 View::tan_half_fov(view.max_fov_degrees),
             )
         };
-        if frame_size != size || next_fov != fov || view.near_distance != old_view.near_distance {
-            size = frame_size;
-            fov = next_fov;
+
+        let redraw = window.next_frame();
+        let frame = if presented && !smoke {
+            // An obscured window may receive focus or close before it gets a redraw.
+            match select(pin!(input.wait_for_focus_or_close()), pin!(redraw)).await {
+                Either::Left(_) => continue,
+                Either::Right((frame, _)) => frame?,
+            }
+        } else {
+            redraw.await?
+        };
+        let Some(mut frame) = frame else {
+            break;
+        };
+        size = frame.size();
+        let params = (size, fov, game.view.near_distance);
+        if params != camera_params {
             camera = Camera::new(
                 &graphics,
-                projection::camera_matrix(size, fov, view.near_distance),
+                projection::camera_matrix(size, fov, game.view.near_distance),
             );
+            camera_params = params;
         }
         frame.clear(color::BLACK);
         game.drawing.draw(&mut frame, &camera);
@@ -402,6 +279,7 @@ async fn run(
                 return Ok(());
             }
         }
+        presented = true;
     }
     ensure!(!smoke, "window closed after {smoke_frames} smoke frames");
     Ok(())
