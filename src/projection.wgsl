@@ -1,3 +1,5 @@
+@group(2) @binding(1) var<uniform> surface_lights: array<array<vec4<f32>, MAX_SUNS>, SURFACES_PER_BATCH>;
+
 // Quaternion components are scalar first. Vertex coordinates are (X,Y,Z,W).
 fn quat_mul(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(a.x*b.x - dot(a.yzw, b.yzw),
@@ -14,4 +16,33 @@ fn place_vertex(real: vec4<f32>, imag: vec4<f32>, vertex: vec4<f32>) -> vec4<f32
     let xyz = (quat_mul(b, real_conj) - quat_mul(a, imag_conj)).yzw;
     let w = (quat_mul(a, real_conj) + quat_mul(b, imag_conj)).x;
     return vec4<f32>(xyz, w);
+}
+
+fn illuminate(input: VaryingData) -> vec3<f32> {
+    let k = input.local_klein;
+    // The fragment's visible face points toward the eye; screen Y grows down.
+    let face = cross(dpdy(k), dpdx(k));
+    let material = SurfaceMaterial(input.ambient, input.reflection, input.transmission, input.emission);
+    let planes = array(input.sun_plane_0, input.sun_plane_1, input.sun_plane_2);
+    let rho2 = 1.0 - dot(k,k);
+    if rho2 <= 0.0 { return input.emission + input.ambient * lighting.night.rgb; }
+    if all(input.reflection == vec3<f32>(0.0)) && all(input.transmission == vec3<f32>(0.0)) {
+        if all(input.ambient == vec3<f32>(0.0)) { return input.emission; }
+        return surface_light(material, planes, k, sqrt(rho2), vec4<f32>(0.0));
+    }
+
+    // Orient the interpolated vertex normal to the visible side of the triangle.
+    var n = face;
+    let interpolated = input.smooth_normal;
+    if dot(interpolated,interpolated) > 0.0 {
+        let alignment = dot(face,interpolated) - dot(face,k)*dot(interpolated,k);
+        n = select(-interpolated, interpolated, alignment >= 0.0);
+    }
+    // (n,n·k) is a Lorentz normal to this geodesic triangle. Normalize it
+    // in its object frame, where finite meshes and nearby plane patches live.
+    let nw = dot(n,k);
+    let normal2 = dot(n,n) - nw*nw;
+    var normal = vec4<f32>(0.0);
+    if normal2 > 0.0 { normal = vec4<f32>(n,nw) / sqrt(normal2); }
+    return surface_light(material, planes, k, sqrt(rho2), normal);
 }

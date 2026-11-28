@@ -57,12 +57,6 @@ impl Walker {
         self.observer.height + self.altitude
     }
 
-    /// Highest eye height remaining in the current flight under the current gravity.
-    pub(crate) fn peak_eye_height(&self) -> f64 {
-        let rise = self.velocity[2].max(0.0) / self.observer.gravity.sqrt();
-        (0.5 * rise).mul_add(rise, self.eye_height())
-    }
-
     pub(crate) fn coordinates(&self) -> ObserverCoordinates {
         let [_, x, y, _] = self.ground.apply_vector([1.0, 0.0, 0.0, 0.0]);
         // Bx(a) By(b) maps the origin to (cosh(a)cosh(b), sinh(a)cosh(b), sinh(b), 0).
@@ -422,14 +416,6 @@ mod tests {
         let initial_height = walker.eye_height();
         let initial_velocity = walker.velocity()[2];
         assert_eq!(restored.velocity(), walker.velocity());
-        close(
-            walker.peak_eye_height(),
-            settings.height + settings.jump_height,
-        );
-        close(
-            restored.peak_eye_height(),
-            initial_height + initial_velocity.powi(2) / (2.0 * edited.gravity),
-        );
         restored.step(0.0, 0.0, 0.0, 0.0, false, quarter)?;
         close(
             restored.velocity()[2],
@@ -439,7 +425,6 @@ mod tests {
             restored.eye_height(),
             initial_height + initial_velocity * quarter - 0.5 * edited.gravity * quarter.powi(2),
         );
-        close(restored.peak_eye_height(), restored.eye_height());
         restored.step(0.0, 0.0, 0.0, 0.0, false, 2.0 * quarter)?;
         assert!(!restored.is_airborne());
         close(restored.velocity()[2], 0.0);

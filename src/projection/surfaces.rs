@@ -1,7 +1,7 @@
 //! Instanced surface materials and their object-local solar planes.
 use anyhow::{Result, ensure};
 use wgame::{
-    glam::{Vec2, Vec3},
+    glam::Vec3,
     shader::Attribute,
     shapes::{
         Polygon,
@@ -14,7 +14,7 @@ use wgpu::util::DeviceExt;
 use super::{Instance, Pose, Shader, plane_foot, projective_pair};
 use crate::{
     config::AmbientLight,
-    world::{InfinitePlane, LightingDomain, MAX_SUNS, Material, Object, Sun},
+    world::{InfinitePlane, MAX_SUNS, Material, Object, Sun},
 };
 
 pub(super) fn instance_capacity(device: &wgpu::Device) -> u64 {
@@ -25,13 +25,14 @@ pub(super) fn instance_capacity(device: &wgpu::Device) -> u64 {
 // Wgame's stock instance layout leaves five vertex attribute locations. Keep
 // each object's f64-prepared light planes in a batch uniform and index it with
 // one attribute. 16 KiB is available even under Wgame's downlevel limits.
-type PlaneRecord = [[f32; 4]; MAX_SUNS];
+pub(super) type PlaneRecord = [[f32; 4]; MAX_SUNS];
 pub(super) const SURFACES_PER_BATCH: usize = (16 * 1024) / size_of::<PlaneRecord>();
 const PLANE_BUFFER_SIZE: u64 = (SURFACES_PER_BATCH * size_of::<PlaneRecord>()) as u64;
 
 pub(super) struct SurfaceLights {
     pub(super) poses: Vec<Pose>,
     pub(super) layout: wgpu::BindGroupLayout,
+    pub(super) horosphere_layout: wgpu::BindGroupLayout,
     parameters: wgpu::Buffer,
     pub(super) unlit: MaterialBinding,
 }
@@ -67,13 +68,25 @@ impl SurfaceLights {
             },
             count: None,
         };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Surface lighting"),
-            entries: &[
-                uniform(0, wgpu::ShaderStages::FRAGMENT, size_of_val(&words) as u64),
-                uniform(1, wgpu::ShaderStages::VERTEX, PLANE_BUFFER_SIZE),
-            ],
-        });
+        let layout_for = |label, visibility, size| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(label),
+                entries: &[
+                    uniform(0, wgpu::ShaderStages::FRAGMENT, size_of_val(&words) as u64),
+                    uniform(1, visibility, size),
+                ],
+            })
+        };
+        let layout = layout_for(
+            "Surface lighting",
+            wgpu::ShaderStages::VERTEX,
+            PLANE_BUFFER_SIZE,
+        );
+        let horosphere_layout = layout_for(
+            "Horosphere lighting",
+            wgpu::ShaderStages::FRAGMENT,
+            size_of::<super::horospheres::ShellUniform>() as u64,
+        );
         let parameters = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Surface light radiances"),
             contents: bytemuck::cast_slice(&words),
@@ -83,9 +96,18 @@ impl SurfaceLights {
         Ok(Self {
             poses,
             layout,
+            horosphere_layout,
             parameters,
             unlit,
         })
+    }
+
+    pub(super) fn bind_planes(
+        &self,
+        device: &wgpu::Device,
+        records: &[PlaneRecord],
+    ) -> Result<MaterialBinding> {
+        Self::bind(device, &self.layout, &self.parameters, records)
     }
 
     fn bind(
@@ -108,22 +130,42 @@ impl SurfaceLights {
                 .copy_from_slice(source);
             planes.unmap();
         }
-        Ok(MaterialBinding::Uniforms(device.create_bind_group(
-            &wgpu::BindGroupDescriptor {
-                label: Some("Surface lighting"),
-                layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: parameters.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: planes.as_entire_binding(),
-                    },
-                ],
-            },
-        )))
+        Ok(Self::binding(device, layout, parameters, &planes))
+    }
+
+    pub(super) fn bind_horosphere(
+        &self,
+        device: &wgpu::Device,
+        uniform: &super::horospheres::ShellUniform,
+    ) -> MaterialBinding {
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Horosphere facets, edges and Sun planes"),
+            contents: bytemuck::bytes_of(uniform),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        Self::binding(device, &self.horosphere_layout, &self.parameters, &buffer)
+    }
+
+    fn binding(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        parameters: &wgpu::Buffer,
+        surface: &wgpu::Buffer,
+    ) -> MaterialBinding {
+        MaterialBinding::Uniforms(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Surface lighting"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: parameters.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: surface.as_entire_binding(),
+                },
+            ],
+        }))
     }
 }
 
@@ -134,7 +176,6 @@ struct Surface<'a> {
     relative: Pose,
     local_to_parent: Pose,
     material: Material,
-    domain: LightingDomain,
 }
 
 impl Shader {
@@ -153,7 +194,6 @@ impl Shader {
                     relative: view.chain(&object.pose)?,
                     local_to_parent: object.pose,
                     material: object.material,
-                    domain: object.domain,
                 })
             }),
             suns,
@@ -181,7 +221,6 @@ impl Shader {
                     relative: relative.chain(&foot)?,
                     local_to_parent: object.pose.chain(&foot)?,
                     material: object.material,
-                    domain: object.domain,
                 })
             }),
             suns,
@@ -205,7 +244,9 @@ impl Shader {
             material.validate()?;
             let mut light_index = 0;
             if !suns.is_empty()
-                && (material.reflection != [0.0; 3] || material.transmission != [0.0; 3])
+                && (material.reflection != [0.0; 3]
+                    || material.transmission != [0.0; 3]
+                    || material.ambient != [0.0; 3])
             {
                 let inverse = surface.local_to_parent.inverse()?;
                 let mut record = [[0.0; 4]; MAX_SUNS];
@@ -224,10 +265,7 @@ impl Shader {
             let attributes = Instance {
                 real,
                 imag,
-                lighting: Vec2::new(
-                    light_index as f32,
-                    f32::from(surface.domain == LightingDomain::Terrestrial),
-                ),
+                ambient_index: Vec3::from_array(material.ambient).extend(light_index as f32),
                 reflection: Vec3::from_array(material.reflection),
                 transmission: Vec3::from_array(material.transmission),
             };
@@ -240,12 +278,7 @@ impl Shader {
         let lights = if records.is_empty() {
             self.light.unlit.clone()
         } else {
-            SurfaceLights::bind(
-                self.air.device(),
-                &self.light.layout,
-                &self.light.parameters,
-                &records,
-            )?
+            self.light.bind_planes(self.air.device(), &records)?
         };
         instances
             .into_iter()

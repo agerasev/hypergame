@@ -3,7 +3,8 @@
 Hypergame is a native first-person triangle rasterizer for hyperbolic space.
 Its Earth and three Suns are geodesic planes. Each Sun is separated from Earth, as in the original
 [`hearth` example](https://github.com/agerasev/hypertrace/blob/20565c3ad9f441358e6a148b98416978133a85d7/main/examples/hearth.rs).
-A finite triangulated horosphere forms the Moon. The warm, red and blue Suns
+Three faceted horospheres form a sky Moon, a half-buried vault, and a hall
+extending toward the horizon. The warm, red and blue Suns
 each light the surfaces and air around them. Stars show through the dark sky.
 
 From the repository root, run
@@ -55,45 +56,43 @@ stays playable and the terminal reports the error. Correct the file and press **
 
 | Section | Settings |
 | --- | --- |
-| `earth`, `moon` | Earth material and ground grid, Moon ground location, perpendicular gap, tessellation and material |
+| `earth` | Earth material and ground grid |
+| `[[horospheres]]` | Ground location, signed height, rotation, hexagon edge length, face and edge materials |
 | `[[suns]]` | One Sun's ground location, perpendicular gap, disk, surface and air radiances, daytime ambient response and vegetation |
-| `ambient` | Shared night fill radiance for terrestrial surfaces |
+| `ambient` | Shared night fill radiance |
 | `atmosphere` | Air layer thickness and background sky radiance |
 | `stars` | Stars per square curvature radius, seed, range of gaps above Earth, two RGB colors |
 | `vegetation` | Placement seed, night densities and size ranges, shapes, vertex colors and materials |
 | `observer`, `view` | Spawn, yaw and pitch, eye height, walk speed, jump height, gravity, window size, field of view, near clip, mouse sensitivity and frame time limit |
 
 Give each Sun a `[[suns]]` entry (up to three), or set `suns = []` at the
-top of the file for a world with only night ambient. Sun, Moon and observer
+top of the file for a world with only night ambient. Suns, horospheres and the observer
 use Fermi ground coordinates. For `[x, y]`, travel the signed distance `x`
 along Earth's reference geodesic, then `y` along the perpendicular geodesic
 there. Each Sun's `distance` is its perpendicular gap above that ground point.
 To migrate a config from the previous Y-up frame, negate the second component
-of `observer.spawn_ground` and of each Sun and Moon `ground_offset`. Copy yaw,
-pitch and perpendicular distances as they are.
-Keep a Sun that contributes air scattering above the air layer, and the lunar gap above the highest
-jumping eye so the edge of the finite Moon stays hidden. Set `jump_height = 0`
+of `observer.spawn_ground` and of each object’s `ground_offset`.
+Keep a Sun that contributes air scattering above the air layer. Set `jump_height = 0`
 to disable jumping, or set `stars.density = 0` for a starless sky.
 
 `reflection` weights light arriving on the visible side, `transmission` weights
 light arriving on the opposite side, and `emission` adds the surface's own
-light. On Earth and its vegetation, both lit terms also receive ambient light.
-Celestial surfaces receive only direct sunlight for reflection and transmission.
-For example, a Moon that reflects gray light and glows faintly blue could use
+light. The fourth term, `ambient`, multiplies the shared night fill and each
+Sun’s daytime fill, channel by channel. Each term takes a linear RGB triple
+with finite, nonnegative components. Values above one are allowed. Omitting a
+term gives it zero response. For example, this face reflects gray sunlight
+and glows faintly blue on its exterior.
 
 ```toml
-[moon.material]
-reflection = { weight = 1.0, color = [0.76, 0.76, 0.74] }
-emission = { weight = 0.02, color = [0.2, 0.4, 1.0] }
+[horospheres.faces.exterior]
+ambient = [0.4, 0.3, 0.2]
+reflection = [0.76, 0.76, 0.74]
+emission = [0.004, 0.008, 0.02]
 ```
 
-The omitted transmission term contributes zero. An empty `material = {}`
-absorbs all incident light and has no emission of its own. Each listed term
-requires a nonnegative `weight`. Its optional `color` is linear RGB and defaults
-to white. The shader uses `weight × color × vertex color` for that term,
-multiplying channel by channel. Weights are independent. For example, the
-supplied grass sets `material.transmission = { weight = 0.22 }`, so backlighting
-uses the blade's own color. Deciduous trees have a `bark` color and a `foliage`
+Materials on colored meshes also multiply by the vertex color. The supplied
+grass uses `material.transmission = [0.22, 0.22, 0.22]` so transmitted light
+takes on the blade’s color. Deciduous trees have a `bark` color and a `foliage`
 color. Pines have a `bark` color and three foliage tiers named `foliage.lower`,
 `foliage.middle` and `foliage.upper`. Grass blades use `colors.root`,
 `colors.middle` and `colors.tip` under `vegetation.grass`.
@@ -154,8 +153,8 @@ light, so a backlit blade still shows its green color. Each Sun's
 `disk_radiance` is the linear RGB emission of its visible disk before adding
 foreground air and mapping highlights to the display. Its independent
 `surface_radiance` colors reflections and transmitted light.
-On terrestrial objects, its `ambient.color` adds diffuse fill above the shared
-`ambient.night` floor.
+Each Sun’s `ambient.color` adds diffuse fill above the shared `ambient.night`
+floor. Each material scales the combined fill with its own `material.ambient`.
 The weight of that fill is `clamp(response_factor × peak × sin²(a), 0, 1)^response_exponent`,
 where `peak` is the largest channel of that Sun's surface radiance. The shader
 sums all contributions in linear RGB before mapping highlights to the display.
@@ -196,9 +195,10 @@ while turning off its sky glow.
 ## Shapes and materials
 
 Each `Object<S>` has a shape, a hyperbolic pose, and a material. Earth, Sun,
-and stars use the `InfinitePlane` shape. The Moon, trees, and grass use indexed
-Wgame polygons. Both shapes use the same material blend. Transmission lights
-the backlit portion of a surface, which still occludes objects behind it.
+and stars use the `InfinitePlane` shape. Trees and grass use indexed Wgame
+polygons. Faceted horospheres use a depth-writing Wgame mesh shader. All three shapes use the
+same material blend. Transmission lights the backlit portion of a surface,
+which still occludes objects behind it.
 [Scene construction](src/world.rs)
 
 Mesh vertices use object-local Poincaré half-space coordinates `(u, v, h)`,
@@ -206,13 +206,40 @@ with horizontal coordinates `u, v` and positive height `h`. The local origin
 sits at `(0, 0, 1)`. Three indices define a face in the geodesic plane through
 its vertices. One uploaded mesh can be drawn at many poses.
 
-The Moon has a regular hexagonal grid with three faces meeting at each vertex.
-The six corners of each hexagon sit at chart height `h=1` and lie in one
-geodesic plane. Its four triangles share a face normal, so sunlight reveals
-the creases between hexagons. Lower `moon.subdivisions` for larger facets.
-Their width across opposite sides is `4 / moon.subdivisions` in the
-horosphere chart. The mesh extends past the lunar limb as seen from Earth, including
-during a jump. [Moon geometry](src/world/moon.rs)
+Each `[[horospheres]]` entry places a shell. Its `ground_offset` uses Fermi
+coordinates, and its signed `distance` moves the local origin along the Earth
+normal. The optional `rotation = [x, y, z]` gives right-handed angles in
+degrees about successive local X, Y and Z axes. The default `[0, 0, 0]`
+puts the ideal point overhead. The vault sits at `[-1.6, -0.9]`. The hall
+starts at `[2.4, -1.4]` with rotation `[0, 90, -90]`, extending toward local
++X. The walker follows Earth through these landmarks.
+
+`edge_length` is the geodesic distance between adjacent hexagon corners in
+curvature radii. The corners lie on the local horosphere at chart height
+`h=1`. Each optional part has its own settings.
+
+- **Faces.** Set `faces.opening_period = N` for a missing face wherever both
+  integer hexagon coordinates are multiples of `N` (at least 2). Zero or
+  omission gives a continuous set of faces.
+- **Edges.** Set `edges.width` to the full width of a band centered on each
+  seam, measured along the facets in curvature radii. The band takes its own
+  material, including around a missing face. An emission color makes the
+  edges visible in darkness.
+
+Each part accepts an `exterior` and an `interior` material. Omitting a side
+makes the part transparent from that side. An explicitly empty material
+(`exterior = {}`, for example) gives an opaque black surface. Omitting
+`faces` gives an open edge lattice. Omitting `edges` leaves plain faces.
+The sky Moon uses only exterior faces. The vault and hall have stone faces
+and emissive seams with distinct inside and outside colors.
+
+The rasterizer draws one screen-space quad per visible shell. At each ray
+crossing the shader checks the nearby hexagons, then shades the nearest
+visible part and writes its depth. A ray through an opening can see the inner
+wall on the far side. Beyond about four million facet widths, where the lattice
+exceeds shader precision, the shader draws a smooth surface for enabled face
+materials and drops the unresolved edge bands.
+[Horosphere shader](src/projection/horosphere.wgsl)
 
 Wgame draws the atmospheric sky first. A depth-tested pass then draws complete
 planes using a shared pair of triangles. The plane shader clips each pair to
@@ -224,13 +251,14 @@ where a mesh overlaps a plane.
 
 Mesh creation converts each local point once to a hyperboloid point
 `(W, X, Y, Z)` and uploads its homogeneous representative
-`(X/W, Y/W, Z/W, 1)`, keeping local vertex components bounded. For ground
-objects, each loaded tile caches the mesh instances and their object-to-tile
-poses. On movement the host composes the inverse eye pose with each occupied
-tile's pose in `f64`. The vertex shader applies the fixed object-to-tile pose
-followed by the tile-to-eye pose in `f32`. Global objects such as the Moon use
-their own camera-relative poses. The eye stays at the origin of the rendering
-frame, looking along camera-local −Z. The eye pose maps that axis to the
+`(X/W, Y/W, Z/W, 1)`, keeping local vertex components bounded. Tile-bounded
+objects such as stars and vegetation load and unload with their Earth tile.
+Each loaded tile caches its instances and their object-to-tile poses. On
+movement the host composes the inverse eye pose with each occupied tile's pose
+in `f64`. The vertex shader applies the fixed object-to-tile pose followed by
+the tile-to-eye pose in `f32`. Free objects, including Earth, the Suns and all
+three horospheres, use their own camera-relative poses. The eye stays at the origin
+of the rendering frame, looking along camera-local −Z. The eye pose maps that axis to the
 walker's viewing direction and camera-local +Y to the top of the view.
 [Tile rendering](src/projection/tiles.rs)
 

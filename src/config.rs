@@ -19,7 +19,7 @@ use vegetation::{Species, SunVegetation, Vegetation};
 pub(crate) struct Config {
     pub earth: Earth,
     pub suns: Vec<Sun>,
-    pub moon: Moon,
+    pub horospheres: Vec<Horosphere>,
     pub ambient: AmbientLight,
     pub atmosphere: Air,
     pub stars: StarField,
@@ -96,11 +96,31 @@ impl Sun {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Moon {
+pub(crate) struct Horosphere {
     pub ground_offset: [f64; 2],
     pub distance: f64,
-    pub subdivisions: u32,
-    pub material: Material,
+    #[serde(default)]
+    pub rotation: [f64; 3],
+    pub edge_length: f64,
+    pub faces: Option<Faces>,
+    pub edges: Option<Edges>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Faces {
+    #[serde(default)]
+    pub opening_period: u32,
+    pub exterior: Option<Material>,
+    pub interior: Option<Material>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Edges {
+    pub width: f64,
+    pub exterior: Option<Material>,
+    pub interior: Option<Material>,
 }
 
 /// Diffuse fill on a white receiver, in linear RGB.
@@ -190,21 +210,12 @@ impl Config {
             sun.validate(self.atmosphere.height)
                 .with_context(|| format!("suns[{i}]"))?;
         }
-        self.moon.material.validate().context("moon.material")?;
-        ensure!(
-            self.moon.distance > 0.0
-                && (self.moon.distance.cosh()
-                    * self.moon.ground_offset[0].cosh()
-                    * self.moon.ground_offset[1].cosh())
-                .is_finite(),
-            "invalid moon.distance or moon.ground_offset"
-        );
-        crate::world::moon::HexGrid::new(self.moon.subdivisions)?;
+        for (i, horosphere) in self.horospheres.iter().enumerate() {
+            horosphere
+                .object()
+                .with_context(|| format!("horospheres[{i}]"))?;
+        }
         self.observer.validate().context("observer")?;
-        ensure!(
-            self.observer.height + self.observer.jump_height < self.moon.distance,
-            "moon.distance must exceed observer.height + observer.jump_height to keep the lunar mesh edge out of sight"
-        );
         self.view.validate().context("view")?;
         self.vegetation.validate().context("vegetation")?;
         self.stars.validate().context("stars")?;
@@ -219,7 +230,7 @@ mod tests {
     const WORLD: &str = include_str!("../config.toml");
 
     #[test]
-    fn shared_world_settings_require_all_fields_except_material_terms_and_colors() -> Result<()> {
+    fn shared_world_settings_require_all_fields_except_material_terms() -> Result<()> {
         Config::parse(WORLD)?;
         let table: toml::Table = toml::from_str(WORLD)?;
         fn check_fields(
@@ -234,11 +245,7 @@ mod tests {
                     parent = parent[component].as_table_mut().unwrap();
                 }
                 parent.remove(key);
-                let optional = match path.as_slice() {
-                    [.., table] if table == "material" => true,
-                    [.., table, _term] if table == "material" => key == "color",
-                    _ => false,
-                };
+                let optional = path.last().is_some_and(|table| table == "material");
                 path.push(key.clone());
                 assert_eq!(
                     Config::parse(&toml::to_string(&incomplete)?).is_ok(),
@@ -254,6 +261,19 @@ mod tests {
             Ok(())
         }
         check_fields(&table, &table, &mut Vec::new())
+    }
+
+    #[test]
+    fn horospheres_validate_the_opening_period() -> Result<()> {
+        let mut world: toml::Value = toml::from_str(WORLD)?;
+        world["horospheres"][0]["faces"]
+            .as_table_mut()
+            .unwrap()
+            .insert("opening_period".into(), 1.into());
+        let error = Config::parse(&toml::to_string(&world)?).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains("horospheres[0]") && message.contains("opening_period"));
+        Ok(())
     }
 
     #[test]

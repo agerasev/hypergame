@@ -4,7 +4,7 @@ use ccgeom::Space3;
 use wgame::{
     Library,
     gfx::{BakedScene, Camera, DepthMode, Scene, Target},
-    glam::{Mat4, Vec2, Vec3, Vec4, camera::rh::proj::directx},
+    glam::{Mat4, Vec3, Vec4, camera::rh::proj::directx},
     shader::Attribute,
     shapes::{
         Mesh, Polygon,
@@ -21,6 +21,7 @@ use crate::{
     world::{MAX_SUNS, Objects, Sun},
 };
 
+mod horospheres;
 mod surfaces;
 mod tiles;
 use surfaces::{SURFACES_PER_BATCH, SurfaceLights, instance_capacity};
@@ -30,6 +31,7 @@ pub(crate) struct Shader {
     sky: MeshShader<()>,
     air: AirBindings,
     mesh: MeshShader<Instance>,
+    horosphere: MeshShader<horospheres::HorosphereInstance>,
     tile_mesh: MeshShader<Instance>,
     tile_cache: TileCache,
     plane: MeshShader<Instance>,
@@ -42,8 +44,8 @@ pub(crate) struct Shader {
 struct Instance {
     real: Vec4,
     imag: Vec4,
-    // Pack the Sun-plane index and terrestrial ambient flag in one vertex attribute.
-    lighting: Vec2,
+    // xyz is the ambient response, w indexes the object-local Sun planes.
+    ambient_index: Vec4,
     reflection: Vec3,
     transmission: Vec3,
 }
@@ -54,7 +56,7 @@ struct Varyings {
     local_klein: Vec3,
     smooth_normal: Vec3,
     sun_plane: [Vec4; MAX_SUNS],
-    receives_ambient: f32,
+    ambient: Vec3,
     reflection: Vec3,
     transmission: Vec3,
     emission: Vec3,
@@ -107,8 +109,8 @@ pub(crate) fn shader(
             let b = model_matrix[1].xyz;
             let c = model_matrix[2].xyz;
             output.smooth_normal = mat3x3<f32>(cross(b,c), cross(c,a), cross(a,b)) * vertex.normal;
-            let planes = surface_lights[u32(instance.lighting.x)];
-            output.receives_ambient = instance.lighting.y;
+            let planes = surface_lights[u32(instance.ambient_index.w)];
+            output.ambient = instance.ambient_index.xyz;
             output.sun_plane_0 = planes[0];
             output.sun_plane_1 = planes[1];
             output.sun_plane_2 = planes[2];
@@ -119,17 +121,16 @@ pub(crate) fn shader(
         "
         )
     };
+    let shared_source = format!(
+        "const MAX_SUNS: u32 = {MAX_SUNS}u;\nconst SURFACES_PER_BATCH: u32 = {SURFACES_PER_BATCH}u;\n{}",
+        concat!(
+            include_str!("lighting.wgsl"),
+            "\n",
+            include_str!("atmosphere.wgsl")
+        )
+    );
     let mut config = ShaderConfig::default()
-        .module_source(format!(
-            "const MAX_SUNS: u32 = {MAX_SUNS}u;\nconst SURFACES_PER_BATCH: u32 = {SURFACES_PER_BATCH}u;\n{}",
-            concat!(
-                include_str!("projection.wgsl"),
-                "\n",
-                include_str!("lighting.wgsl"),
-                "\n",
-                include_str!("atmosphere.wgsl")
-            )
-        ))
+        .module_source(format!("{shared_source}\n{}", include_str!("projection.wgsl")))
         .varying(Varyings::bindings())
         .vertex_source(surface_vertex("placed"))
         .fragment_color_source(format!(
@@ -148,6 +149,11 @@ pub(crate) fn shader(
             "let linear = display_linear(color.rgb + air_glow(input.eye_point.xyz, 0.0)); color = vec4<f32>({display}, 1.0);"
         ));
     let sky = MeshShader::new(shapes, sky_config, &layouts)?;
+    let horosphere = MeshShader::new(
+        shapes,
+        horospheres::config(&shared_source, display),
+        &[light.horosphere_layout.clone(), air.layout.clone()],
+    )?;
     let surface_shaders = |mut surface: ShaderConfig| -> Result<_> {
         let global = MeshShader::new(shapes, surface.clone(), &layouts)?;
         surface.vertex_source =
@@ -162,6 +168,7 @@ pub(crate) fn shader(
     let (plane, tile_plane) = surface_shaders(config)?;
     Ok(Shader {
         sky,
+        horosphere,
         air,
         mesh,
         tile_mesh,
@@ -279,6 +286,9 @@ pub(crate) fn prepare(objects: &Objects, camera: Pose, shader: &Shader) -> Resul
             scene.add(&mesh);
         }
         meshes.push(scene.bake());
+    }
+    if !objects.horospheres.is_empty() {
+        meshes.push(shader.horospheres(&objects.horospheres, view, &air)?);
     }
     Ok(Drawing {
         sky,

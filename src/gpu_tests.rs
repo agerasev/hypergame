@@ -2,11 +2,7 @@ use crate::{
     config::{AmbientLight, SunAmbient},
     pose::Pose,
     projection::{self, Drawing},
-    world::{
-        self, InfinitePlane,
-        LightingDomain::{Celestial, Terrestrial},
-        Material, Object, Objects, Sun,
-    },
+    world::{self, InfinitePlane, Material, Object, Objects, Sun},
 };
 use anyhow::Result;
 use futures::executor::block_on;
@@ -56,7 +52,7 @@ fn eye_at(foot: Pose, height: f64, pitch: f64) -> Result<Pose> {
     foot.move_local([0.0, 0.0, height], [FRAC_PI_2 + pitch, 0.0, 0.0], 1.0)
 }
 
-fn snapshot(
+pub(crate) fn snapshot(
     target: &mut RenderTexture,
     camera: &Camera,
     drawing: &Drawing,
@@ -110,13 +106,13 @@ fn moved_camera_sees_depth_ordered_triangles_in_a_distant_world_frame() -> Resul
             meshes: vec![
                 Object {
                     shape: near.clone(),
-                    domain: Terrestrial,
+
                     material: Material::emissive([1.0; 3]),
                     pose: frame.move_local([0.0, 0.0, -2_f64.ln()], [0.0; 3], 1.0)?,
                 },
                 Object {
                     shape: far.clone(),
-                    domain: Terrestrial,
+
                     material: Material::emissive([1.0; 3]),
                     pose: frame.move_local([0.0, 0.0, -3_f64.ln()], [0.0; 3], 1.0)?,
                 },
@@ -159,7 +155,7 @@ fn moved_camera_sees_depth_ordered_triangles_in_a_distant_world_frame() -> Resul
         // curvature radii. The intermediate plane must occlude only the far face.
         objects.planes.push(Object {
             shape: InfinitePlane,
-            domain: Terrestrial,
+
             pose: frame.move_local([0.0, 0.0, -0.7], [0.0; 3], 1.0)?,
             material: Material::emissive([0.0, 1.0, 0.0]),
         });
@@ -246,12 +242,13 @@ fn queued_tile_drawings_match_global_meshes_and_planes_from_each_camera() -> Res
     let object = |shape: &wgame::shapes::Polygon, position, yaw, scale, emission| -> Result<_> {
         Ok(Object {
             shape: shape.scale(scale),
-            domain: Terrestrial,
+
             // The raw chart triangles face their local Z axis. Stand them upright.
             pose: Pose::identity()
                 .move_local(position, [0.0, 0.0, yaw], 1.0)?
                 .move_local([0.0; 3], [FRAC_PI_2, 0.0, 0.0], 1.0)?,
             material: Material {
+                ambient: [0.45, 0.41, 0.37],
                 reflection: [0.42, 0.33, 0.21],
                 transmission: [0.03, 0.08, 0.16],
                 emission,
@@ -261,11 +258,11 @@ fn queued_tile_drawings_match_global_meshes_and_planes_from_each_camera() -> Res
     let star = |yaw, emission| -> Result<_> {
         Ok(Object {
             shape: InfinitePlane,
-            domain: Celestial,
+
             pose: Pose::identity()
                 .move_local([0.0; 3], [0.48, 0.0, yaw], 1.0)?
                 .move_local([0.0, 2.5, 0.0], [FRAC_PI_2, 0.0, 0.0], 1.0)?,
-            // The reflective term exposes any ambient picked up by the tiled plane.
+            // The star reflects direct light and emits its own color.
             material: Material {
                 reflection: [0.3; 3],
                 ..Material::emissive(emission)
@@ -467,12 +464,11 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
         let drawing = projection::prepare(objects, eye, light)?;
         snapshot(&mut target, &camera, &drawing)
     };
-    let plane = |pose, material, domain| Objects {
+    let plane = |pose, material| Objects {
         planes: vec![Object {
             shape: InfinitePlane,
             pose,
             material,
-            domain,
         }],
         ..Objects::default()
     };
@@ -480,7 +476,13 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
         reflection: [1.0; 3],
         ..Material::default()
     };
-    let earth = plane(Pose::identity(), white, Terrestrial);
+    let earth = plane(
+        Pose::identity(),
+        Material {
+            ambient: [1.0; 3],
+            ..white
+        },
+    );
     let above = |foot: Pose, height: f64| eye_at(foot, height, -height.signum() * FRAC_PI_2);
     let illuminated = |pose, surface_radiance| {
         projection::shader(
@@ -521,18 +523,22 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
 
     let sun = Pose::identity().move_local([0.0, 0.0, gap], [0.0; 3], 1.0)?;
     let light = illuminated(sun, [1.0; 3])?;
-    let moon_height = 0.35;
-    let moon_pose = Pose::identity().move_local([0.0, 0.0, moon_height], [0.0; 3], 1.0)?;
-    let moon = plane(moon_pose, white, Celestial);
+    let plane_height = 0.35;
+    let plane_pose = Pose::identity().move_local([0.0, 0.0, plane_height], [0.0; 3], 1.0)?;
+    let raised_plane = plane(plane_pose, white);
     check_center(
-        &render(&moon, above(moon_pose, 0.2)?, &light)?,
-        (gap - moon_height).cosh().recip().powi(2),
+        &render(&raised_plane, above(plane_pose, 0.2)?, &light)?,
+        (gap - plane_height).cosh().recip().powi(2),
     );
-    check_center(&render(&moon, above(moon_pose, -0.2)?, &light)?, 0.0);
+    check_center(
+        &render(&raised_plane, above(plane_pose, -0.2)?, &light)?,
+        0.0,
+    );
 
     // At normal incidence the entire solar disc lies on one side of the surface.
     // Moving the eye across it exchanges the reflection and transmission terms.
     let mixed = Material {
+        ambient: [0.18, 0.75, 0.32],
         reflection: [0.4, 0.12, 0.0],
         transmission: [0.0, 0.2, 0.55],
         emission: [0.05, 0.025, 0.04],
@@ -542,12 +548,11 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
     let h = (1.0_f64 - 0.2_f64.powi(2)).sqrt();
     let receiver = [[-0.16, -0.12, h], [0.16, -0.12, h], [0.0, 0.2, h]];
     let triangle = world::mesh(&library, &receiver.map(|point| (point, tint)), &[0, 1, 2])?;
-    let mesh = |domain| Objects {
+    let mesh = |material| Objects {
         meshes: vec![Object {
             shape: triangle.clone(),
-            pose: moon_pose,
-            material: mixed,
-            domain,
+            pose: plane_pose,
+            material,
         }],
         ..Objects::default()
     };
@@ -560,25 +565,33 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
     source.ambient.response_factor = 10.0;
     let colored = projection::shader(&library, &[source], AmbientLight { night }, None)?;
     let extinguished = illuminated(sun, [0.0; 3])?;
-    let disc = (gap - moon_height).cosh().recip().powi(2) as f32;
-    let ambient = std::array::from_fn(|i| night[i] + day[i]);
-    for (surface, tint, ambient) in [
-        (plane(moon_pose, mixed, Terrestrial), [1.0; 3], ambient),
-        (mesh(Terrestrial), tint, ambient),
-        (mesh(Celestial), tint, [0.0; 3]),
+    let disc = (gap - plane_height).cosh().recip().powi(2) as f32;
+    let no_fill = Material {
+        ambient: [0.0; 3],
+        ..mixed
+    };
+    let ambient_only = Material {
+        ambient: mixed.ambient,
+        ..Material::default()
+    };
+    for (surface, tint, material) in [
+        (plane(plane_pose, mixed), [1.0; 3], mixed),
+        (mesh(mixed), tint, mixed),
+        (mesh(no_fill), tint, no_fill),
+        (plane(plane_pose, ambient_only), [1.0; 3], ambient_only),
+        (mesh(ambient_only), tint, ambient_only),
     ] {
+        let ambient: [f32; 3] = std::array::from_fn(|i| (night[i] + day[i]) * material.ambient[i]);
         for (light, height, direct, fill) in [
-            (&colored, 0.2, mixed.reflection, ambient),
-            (&colored, -0.2, mixed.transmission, ambient),
+            (&colored, 0.2, material.reflection, ambient),
+            (&colored, -0.2, material.transmission, ambient),
             (&extinguished, 0.2, [0.0; 3], [0.0; 3]),
         ] {
-            let frame = render(&surface, above(moon_pose, height)?, light)?;
+            let frame = render(&surface, above(plane_pose, height)?, light)?;
             let p = frame.data()[CENTER * WIDTH + CENTER];
             for (i, value) in [p.r, p.g, p.b].into_iter().enumerate() {
-                let expected = tint[i]
-                    * (mixed.emission[i]
-                        + (mixed.reflection[i] + mixed.transmission[i]) * fill[i]
-                        + direct[i] * disc * sunlight[i]);
+                let expected =
+                    tint[i] * (material.emission[i] + fill[i] + direct[i] * disc * sunlight[i]);
                 let actual = value.to_f32();
                 assert!(
                     (actual - expected).abs() < 0.001 + 0.009 * expected,
@@ -599,7 +612,7 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
                 &[0, 1, 2],
                 |[w, x, _, _]| Vec3::new((0.5 + 2.0 * x / w) as f32, 0.0, 1.0),
             )?,
-            domain: Terrestrial,
+
             pose: Pose::identity(),
             material: white,
         }],
@@ -624,7 +637,7 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
         (a - a.sin() * a.cos()) / PI,
     );
 
-    let emitter = plane(sun, Material::emissive([1.0; 3]), Celestial);
+    let emitter = plane(sun, Material::emissive([1.0; 3]));
     let looking_up = eye_at(Pose::identity(), 0.0, FRAC_PI_2)?;
     let frame = render(&emitter, looking_up, &light)?;
     // At this distance the disc's image radius is 32.5/sinh(gap) pixels.
@@ -638,7 +651,10 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
         color::BLACK.to_rgba_f16()
     );
 
-    check_center(&render(&moon, above(moon_pose, 0.2)?, &extinguished)?, 0.0);
+    check_center(
+        &render(&raised_plane, above(plane_pose, 0.2)?, &extinguished)?,
+        0.0,
+    );
     check_center(&render(&emitter, looking_up, &extinguished)?, 1.0);
 
     // On the unlit side of a white receiver, only local ambient light remains.
@@ -656,7 +672,17 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
         fill,
         None,
     )?;
-    check_center(&render(&moon, above(moon_pose, -0.2)?, &with_fill)?, 0.0);
+    check_center(
+        &render(&raised_plane, above(plane_pose, -0.2)?, &with_fill)?,
+        0.0,
+    );
+    let ambient_plane = plane(
+        Pose::identity(),
+        Material {
+            ambient: [1.0; 3],
+            ..Material::default()
+        },
+    );
     for radius in [0.0_f64, 1.8, 6.0] {
         let foot = Pose::identity().move_local([radius, 0.0, 0.0], [0.0; 3], 1.0)?;
         let weight = (1.5 / (1.0 + (gap.sinh() * radius.cosh()).powi(2)))
@@ -664,6 +690,10 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
             .powi(2);
         let expected = 0.005 + 0.145 * weight;
         check_center(&render(&earth, above(foot, -0.2)?, &with_fill)?, expected);
+        check_center(
+            &render(&ambient_plane, above(foot, 0.2)?, &with_fill)?,
+            expected,
+        );
     }
     let dark = projection::shader(&library, &[], fill, None)?;
     check_center(
@@ -792,12 +822,13 @@ fn atmosphere_matches_rayleigh_quadrature_to_surfaces_and_open_sky() -> Result<(
         let emission = if let Some(distance) = hit {
             objects.planes.push(Object {
                 shape: InfinitePlane,
-                domain: Celestial,
+
                 pose: foot.move_local([0.0, 0.0, eye_height + distance], [0.0; 3], 1.0)?,
                 material: Material {
                     reflection: [0.5; 3],
                     transmission: [0.5; 3],
                     emission: [0.08; 3],
+                    ..Material::default()
                 },
             });
             0.08

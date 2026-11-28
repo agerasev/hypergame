@@ -20,8 +20,8 @@ use crate::{
 
 mod ecology;
 mod ground_cells;
+pub(crate) mod horosphere;
 mod material;
-pub(crate) mod moon;
 mod plants;
 mod stars;
 
@@ -31,18 +31,11 @@ use ground_cells::{RootSampler, TileId};
 pub(crate) use material::Material;
 use plants::Plants;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum LightingDomain {
-    Terrestrial,
-    Celestial,
-}
-
 #[derive(Clone, Copy)]
 pub struct Object<S> {
     pub shape: S,
     pub pose: Pose,
     pub material: Material,
-    pub domain: LightingDomain,
 }
 
 /// The complete geodesic plane through the local origin with normal +Z.
@@ -61,8 +54,10 @@ pub(crate) struct GroundTile {
     pub planes: Vec<Object<InfinitePlane>>,
 }
 
+/// Free objects use world poses. Tile-bounded objects use their owning tile's frame.
 #[derive(Default)]
 pub struct Objects {
+    pub horospheres: Vec<horosphere::Horosphere>,
     pub meshes: Vec<Object<Polygon>>,
     pub planes: Vec<Object<InfinitePlane>>,
     pub tiles: Vec<Rc<GroundTile>>,
@@ -246,7 +241,6 @@ impl World {
                     shape,
                     pose: root.chain(&Pose::from_isometry(Hyperboloid3::rotate_z(yaw))?)?,
                     material,
-                    domain: LightingDomain::Terrestrial,
                 });
             }
         }
@@ -265,7 +259,6 @@ pub fn world(
         shape: InfinitePlane,
         pose: earth,
         material: config.earth.material,
-        domain: LightingDomain::Terrestrial,
     }];
     let mut suns = Vec::with_capacity(config.suns.len());
     let mut biomes = Vec::with_capacity(config.suns.len());
@@ -278,7 +271,6 @@ pub fn world(
             shape: InfinitePlane,
             pose,
             material: Material::emissive(source.disk_radiance),
-            domain: LightingDomain::Celestial,
         });
         suns.push(Sun {
             pose,
@@ -295,7 +287,11 @@ pub fn world(
         },
         objects: Objects {
             planes,
-            meshes: vec![moon::moon(library, &config.moon)?],
+            horospheres: config
+                .horospheres
+                .iter()
+                .map(|horosphere| horosphere.object())
+                .collect::<Result<_>>()?,
             ..Objects::default()
         },
         center: None,
@@ -354,7 +350,6 @@ mod tests {
             shape: shape.clone(),
             pose,
             material: Material::emissive([1.0, 0.2, 0.0]),
-            domain: LightingDomain::Terrestrial,
         };
         let mut world = world(&library, &config, patch, [object(poses[0])])?;
         let loaded = |world: &World, id: &TileId| Rc::clone(&world.objects.tiles[world.loaded[id]]);

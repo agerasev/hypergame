@@ -52,10 +52,6 @@ impl Game {
             Some(current) => current.reconfigured(config.observer)?,
             None => Walker::new(config.observer)?,
         };
-        ensure!(
-            walker.peak_eye_height() < config.moon.distance,
-            "moon.distance must exceed the observer's peak eye height during the current jump"
-        );
         let mut world = world::world(library, config, patch, [])?;
         let shader =
             projection::shader(library, &world.suns, world.ambient, Some(world.atmosphere))?;
