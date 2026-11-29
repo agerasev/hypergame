@@ -18,6 +18,7 @@ use crate::pose::Pose;
 use crate::{
     atmosphere::{AirBindings, Atmosphere},
     config::AmbientLight,
+    fog::FogUpload,
     world::{MAX_SUNS, Objects, Sun},
 };
 
@@ -92,6 +93,7 @@ pub(crate) fn shader(
     let state = library.state();
     let device = state.device();
     let light = SurfaceLights::new(device, suns, ambient)?;
+    let air = AirBindings::new(device, atmosphere, suns)?;
     let display = display_rgb(state.format());
     let surface_vertex = |eye_point: &str| {
         format!(
@@ -119,11 +121,14 @@ pub(crate) fn shader(
         )
     };
     let shared_source = format!(
-        "const MAX_SUNS: u32 = {MAX_SUNS}u;\nconst SURFACES_PER_BATCH: u32 = {SURFACES_PER_BATCH}u;\n{}",
+        "const MAX_SUNS: u32 = {MAX_SUNS}u;\nconst SURFACES_PER_BATCH: u32 = {SURFACES_PER_BATCH}u;\nconst MAX_FOG_VOLUMES: u32 = {}u;\n{}",
+        air.fog.capacity(),
         concat!(
             include_str!("lighting.wgsl"),
             "\n",
-            include_str!("atmosphere.wgsl")
+            include_str!("atmosphere.wgsl"),
+            "\n",
+            include_str!("fog.wgsl")
         )
     );
     let mut config = ShaderConfig::default()
@@ -131,9 +136,8 @@ pub(crate) fn shader(
         .varying(Varyings::bindings())
         .vertex_source(surface_vertex("placed"))
         .fragment_color_source(format!(
-            "let linear = color.rgb * illuminate(input) + air_to_surface(input.eye_point); color = vec4<f32>({display}, color.a);"
+            "let linear = radiance_to_surface(color.rgb * illuminate(input), input.eye_point); color = vec4<f32>({display}, color.a);"
         ));
-    let air = AirBindings::new(device, atmosphere, suns)?;
     let layouts = [light.layout.clone(), air.layout.clone()];
     let shapes = library.shapes().state();
     let sky_config = config.clone()
@@ -143,7 +147,7 @@ pub(crate) fn shader(
             output.eye_point = vec4<f32>(ndc.x/view_matrix[0][0], ndc.y/view_matrix[1][1], -1.0, 0.0);
         ")
         .fragment_color_source(format!(
-            "let linear = color.rgb + air_glow(input.eye_point.xyz, 0.0); color = vec4<f32>({display}, 1.0);"
+            "let linear = medium_radiance(color.rgb, input.eye_point.xyz, 0.0); color = vec4<f32>({display}, 1.0);"
         ));
     let sky = MeshShader::new(shapes, sky_config, &layouts)?;
     let horosphere = MeshShader::new(
@@ -228,6 +232,7 @@ fn plane_foot(relative: Pose) -> Result<Pose> {
 }
 
 pub(crate) struct Drawing {
+    fog: Option<FogUpload>,
     sky: Option<BakedScene>,
     planes: Vec<BakedScene>,
     meshes: Vec<BakedScene>,
@@ -245,6 +250,9 @@ impl Drawing {
     }
 
     pub(crate) fn draw(&self, target: &mut impl Target, camera: &Camera) {
+        if let Some(fog) = &self.fog {
+            fog.upload(target.encoder());
+        }
         self.tiles.upload(target.encoder());
         if let Some(sky) = &self.sky {
             target.render(camera, sky);
@@ -257,9 +265,16 @@ impl Drawing {
 
 pub(crate) fn prepare(objects: &Objects, camera: Pose, shader: &Shader) -> Result<Drawing> {
     let view = camera.inverse()?;
-    let atmosphere = shader.air.words(view)?;
+    let fog = shader.air.fog.prepare(view, &objects.horospheres)?;
+    let atmosphere = shader
+        .air
+        .words(view, fog.as_ref().map_or(0, FogUpload::count))?;
     let air = shader.air.binding(&atmosphere);
-    let sky = if let Some(background) = shader.air.sky_background() {
+    let background = shader
+        .air
+        .sky_background()
+        .or_else(|| fog.as_ref().map(|_| Vec3::ZERO));
+    let sky = if let Some(background) = background {
         let material = shader
             .sky
             .material(vec![shader.light.unlit.clone(), air.clone()], ())?;
@@ -296,6 +311,7 @@ pub(crate) fn prepare(objects: &Objects, camera: Pose, shader: &Shader) -> Resul
         meshes.push(shader.horospheres(&objects.horospheres, view, &air)?);
     }
     Ok(Drawing {
+        fog,
         sky,
         planes,
         meshes,

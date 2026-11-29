@@ -103,6 +103,7 @@ pine = {
 
 # Rotation is [X, Y, Z] in degrees about successive local axes.
 # Edge length and band width are geodesic distances in curvature radii.
+# Fog density is the interior extinction coefficient per curvature radius. Zero disables it.
 # Sky Moon, with a closed reflective surface.
 [[horospheres]]
 ground_offset = [1.2, -2.0]
@@ -119,6 +120,11 @@ ground_offset = [6, 4]
 distance = -0.4
 rotation = [0, 0, 0]
 edge_length = 0.4
+
+[horospheres.fog]
+density = 0.6
+start_distance = 1.0
+transition_width = 2.0
 
 [horospheres.faces]
 opening_period = 2
@@ -140,6 +146,11 @@ ground_offset = [-1, -4]
 distance = 0.0
 rotation = [0, 90, -90]
 edge_length = 0.4
+
+[horospheres.fog]
+density = 0.6
+start_distance = 1.0
+transition_width = 2.0
 
 [horospheres.faces]
 opening_period = 3

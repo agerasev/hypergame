@@ -53,7 +53,7 @@ pub(crate) struct GroundTile {
 /// Free objects use world poses. Tile-bounded objects use their owning tile's frame.
 #[derive(Default)]
 pub struct Objects {
-    pub horospheres: Vec<horosphere::Horosphere>,
+    pub horospheres: Vec<horosphere::PreparedHorosphere>,
     pub meshes: Vec<Object<Polygon>>,
     pub planes: Vec<Object<InfinitePlane>>,
     pub tiles: Vec<Rc<GroundTile>>,
@@ -278,7 +278,7 @@ pub fn world(
             horospheres: config
                 .horospheres
                 .iter()
-                .map(|horosphere| horosphere.object())
+                .map(|horosphere| horosphere.object().map(horosphere::Horosphere::prepare))
                 .collect::<Result<_>>()?,
             ..Objects::default()
         },

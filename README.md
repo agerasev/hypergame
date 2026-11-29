@@ -253,6 +253,37 @@ makes the part transparent from that side. An explicitly empty material
 The sky Moon uses only exterior faces. The vault and hall have stone faces
 and emissive seams with distinct inside and outside colors.
 
+Each shell has its own optional fog profile. The hall uses
+
+```toml
+[horospheres.fog]
+density = 0.6
+start_distance = 1.0
+transition_width = 2.0
+```
+
+`start_distance` is the clear distance from the camera along each ray, measured
+in curvature radii. Over the next `transition_width` radii the local extinction
+rises from zero to `density` along a cubic smoothstep with zero slope at both
+ends. With the settings above it is zero through `1R`, half strength at `2R`,
+and full strength from `3R` onward. Both distances default to zero. A zero
+transition width gives full density as soon as the clear distance ends.
+
+Transmission is the exponential of the negative extinction integrated over the
+part of the ray inside the shell. The distance profile follows the camera, so
+a distant doorway can open directly onto full-density fog.
+Scattering supplies the remaining fraction in the mean linear
+emission color of the interior. Face interiors and seam bands are weighted by
+their hyperbolic areas using the configured seam width. Openings contribute
+zero face emission and keep their borders. Omit the block or set its density
+to zero to disable fog for that shell.
+
+The fog occupies the smooth horoball tangent to the centers of the facets.
+Looking through a doorway accumulates fog only between entry and exit, up to
+the first visible surface. The fog also scatters light in a world without Suns.
+Solar scattering in the atmosphere has its own settings.
+[Horosphere fog shader](src/fog.wgsl)
+
 The rasterizer draws one screen-space quad per visible shell. At each ray
 crossing the shader checks the nearby hexagons, then shades the nearest
 visible part and writes its depth. A ray through an opening can see the inner

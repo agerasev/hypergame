@@ -107,8 +107,22 @@ pub(crate) struct Horosphere {
     #[serde(default)]
     pub rotation: [f64; 3],
     pub edge_length: f64,
+    pub fog: Option<HorosphereFog>,
     pub faces: Option<Faces>,
     pub edges: Option<Edges>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HorosphereFog {
+    /// Full extinction coefficient inside the shell, per curvature radius.
+    pub density: f32,
+    /// Clear distance measured along the view ray from the camera, in curvature radii.
+    #[serde(default)]
+    pub start_distance: f32,
+    /// Distance over which extinction rises smoothly from zero to full density.
+    #[serde(default)]
+    pub transition_width: f32,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -297,6 +311,32 @@ mod tests {
         let error = Config::parse(&toml::to_string(&world)?).unwrap_err();
         let message = format!("{error:#}");
         assert!(message.contains("horospheres[0]") && message.contains("opening_period"));
+        Ok(())
+    }
+
+    #[test]
+    fn horosphere_fog_distances_default_to_zero_and_settings_are_nonnegative() -> Result<()> {
+        let base = "ground_offset = [0, 0]\ndistance = 0\nedge_length = 0.4";
+        let shell = |fog: &str| toml::from_str::<Horosphere>(&format!("{base}\n{fog}"))?.object();
+        assert_eq!(shell("")?.fog.density, 0.0);
+        let fog = shell("[fog]\ndensity = 0.4")?.fog;
+        assert_eq!(
+            [fog.density, fog.start_distance, fog.transition_width],
+            [0.4, 0., 0.]
+        );
+        let fog = shell("[fog]\ndensity = 0.4\nstart_distance = 1\ntransition_width = 2")?.fog;
+        assert_eq!([fog.start_distance, fog.transition_width], [1., 2.]);
+        for field in ["density", "start_distance", "transition_width"] {
+            for value in ["-1", "nan", "inf"] {
+                let density = if field == "density" {
+                    ""
+                } else {
+                    "density = 0.4\n"
+                };
+                let error = shell(&format!("[fog]\n{density}{field} = {value}")).unwrap_err();
+                assert!(error.to_string().contains(&format!("fog.{field}")));
+            }
+        }
         Ok(())
     }
 

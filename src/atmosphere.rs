@@ -8,6 +8,7 @@ use wgame::{
 use wgpu::util::DeviceExt;
 
 use crate::{
+    fog::FogVolumes,
     pose::Pose,
     world::{InfinitePlane, MAX_SUNS, Sun},
 };
@@ -26,6 +27,7 @@ pub(crate) struct AirBindings {
     atmosphere: Option<Atmosphere>,
     /// Only Suns with a nonzero contribution to scattering are uploaded.
     sources: Vec<(Pose, Vec3)>,
+    pub(crate) fog: FogVolumes,
 }
 
 #[repr(C)]
@@ -41,7 +43,8 @@ pub(crate) struct AirFrame {
     earth: [f32; 4],
     sinh_height: f32,
     count: u32,
-    padding: [u32; 2],
+    fog_count: u32,
+    padding: u32,
     suns: [AirSun; MAX_SUNS],
 }
 
@@ -100,24 +103,34 @@ impl AirBindings {
                 sources.push((sun.pose, scattering));
             }
         }
+        let fog = FogVolumes::new(device);
+        let uniform = |binding, visibility, size| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(size),
+            },
+            count: None,
+        };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Camera-relative frame"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(size_of::<FrameUniform>() as u64),
-                },
-                count: None,
-            }],
+            entries: &[
+                uniform(
+                    0,
+                    wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    size_of::<FrameUniform>() as u64,
+                ),
+                uniform(1, wgpu::ShaderStages::FRAGMENT, fog.buffer.size()),
+            ],
         });
         Ok(Self {
             device: device.clone(),
             layout,
             atmosphere,
             sources,
+            fog,
         })
     }
 
@@ -125,8 +138,9 @@ impl AirBindings {
         self.atmosphere.map(|air| Vec3::from_array(air.background))
     }
 
-    pub(crate) fn words(&self, view: Pose) -> Result<AirFrame> {
+    pub(crate) fn words(&self, view: Pose, fog_count: u32) -> Result<AirFrame> {
         let mut frame = AirFrame::zeroed();
+        frame.fog_count = fog_count;
         if let Some(atmosphere) = self.atmosphere {
             let plane = |pose| -> Result<[f32; 4]> {
                 let [w, x, y, z] = view.chain(pose)?.apply_vector(InfinitePlane::NORMAL);
@@ -178,10 +192,16 @@ impl AirBindings {
         MaterialBinding::Uniforms(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Camera-relative frame"),
             layout: &self.layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: buffer.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.fog.buffer.as_entire_binding(),
+                },
+            ],
         }))
     }
 }

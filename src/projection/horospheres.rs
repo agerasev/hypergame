@@ -11,7 +11,7 @@ use super::{
     Pose, Shader,
     surfaces::{PlaneRecord, material_words},
 };
-use crate::world::{InfinitePlane, MAX_SUNS, horosphere::Horosphere};
+use crate::world::{InfinitePlane, MAX_SUNS, horosphere::PreparedHorosphere};
 
 #[derive(Clone, Attribute)]
 pub(super) struct HorosphereInstance {
@@ -57,7 +57,7 @@ pub(super) fn config(shared_source: &str, display: &str) -> ShaderConfig {
             if hit.travel <= 0.0 {{ discard; }}
             fragment_depth = 1.0 - near / hit.travel;
             let lit = surface_light(shell.materials[hit.part], shell.planes, hit.klein, hit.rho, hit.normal);
-            let linear = lit + air_glow(eye_ray, hit.rho / (1.0 + hit.travel));
+            let linear = medium_radiance(lit, eye_ray, hit.rho / (1.0 + hit.travel));
             color = vec4<f32>({display}, 1.0);
         "))
 }
@@ -65,12 +65,13 @@ pub(super) fn config(shared_source: &str, display: &str) -> ShaderConfig {
 impl Shader {
     pub(super) fn horospheres(
         &self,
-        horospheres: &[Horosphere],
+        horospheres: &[PreparedHorosphere],
         view: Pose,
         air: &MaterialBinding,
     ) -> Result<BakedScene> {
         let mut scene = Scene::default();
-        for horosphere in horospheres {
+        for prepared in horospheres {
+            let horosphere = prepared.shape();
             let materials = [
                 horosphere.faces.and_then(|f| f.exterior),
                 horosphere.faces.and_then(|f| f.interior),
@@ -91,7 +92,7 @@ impl Shader {
                 1.0 / (w - z)
             };
             // Above the highest facet the eye can see only interior surfaces.
-            if exterior_only && h > (f64::from(horosphere.spacing) / 3.0_f64.sqrt()).hypot(1.0) {
+            if exterior_only && h > horosphere.facet_radius() {
                 continue;
             }
             let u = x * h;
@@ -139,12 +140,7 @@ impl Shader {
                     "Horosphere light plane exceeds shader range"
                 );
             }
-            let radius = width / 3.0_f64.sqrt();
-            // The normal to a vertical side plane, projected into the facet plane.
-            let edge_scale = (0.5 * radius).hypot(1.0) / radius.hypot(1.0);
-            let edge_band = horosphere
-                .edges
-                .map_or(0.0, |e| (0.5 * e.width).sinh() * edge_scale);
+            let edge_band = horosphere.edge_band();
             let uniform = ShellUniform {
                 planes: record,
                 materials: materials.map(|m| material_words(m.unwrap_or_default())),

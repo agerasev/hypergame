@@ -8,6 +8,7 @@ struct AirFrame {
     earth: vec4<f32>,
     sinh_height: f32,
     count: u32,
+    fog_count: u32,
     suns: array<AirSun, MAX_SUNS>,
     tile_real: vec4<f32>,  // tile-to-eye projective quaternion pair
     tile_imag: vec4<f32>,
@@ -70,10 +71,7 @@ fn sun_scattering(plane: vec4<f32>, direction: vec3<f32>, z: vec2<f32>) -> f32 {
     return max(0.0, 0.5*logarithm + (entry.y-exit.y)/16.0);
 }
 
-fn air_glow(ray: vec3<f32>, end: f32) -> vec3<f32> {
-    if air.count == 0u { return vec3<f32>(0.0); }
-    let direction = normalize(ray);
-    let z = air_interval(direction, end);
+fn solar_glow(direction: vec3<f32>, z: vec2<f32>) -> vec3<f32> {
     if z.x <= z.y { return vec3<f32>(0.0); }
     var glow = vec3<f32>(0.0);
     for (var i = 0u; i < air.count; i++) {
@@ -81,10 +79,4 @@ fn air_glow(ray: vec3<f32>, end: f32) -> vec3<f32> {
         glow += sun.scattering.rgb * sun_scattering(sun.plane, direction, z);
     }
     return glow;
-}
-
-fn air_to_surface(point: vec4<f32>) -> vec3<f32> {
-    let radius = length(point.xyz);
-    let end = sqrt(max(0.0, (point.w-radius)/(point.w+radius)));
-    return air_glow(point.xyz, end);
 }

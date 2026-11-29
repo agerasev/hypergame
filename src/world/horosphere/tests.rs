@@ -182,6 +182,7 @@ fn sky_shell_matches_independently_rasterized_facets() -> Result<()> {
         ..Material::default()
     };
     let horosphere = Horosphere {
+        fog: Default::default(),
         spacing: grid.width as f32,
         pose,
         faces: Some(Faces {
@@ -200,7 +201,7 @@ fn sky_shell_matches_independently_rasterized_facets() -> Result<()> {
         ..Objects::default()
     };
     let analytic = Objects {
-        horospheres: vec![horosphere],
+        horospheres: vec![horosphere.prepare()],
         ..Objects::default()
     };
     let sun = Sun {
@@ -273,6 +274,7 @@ fn shell_openings_depth_sidedness_and_ambient_are_independent() -> Result<()> {
         ..Material::default()
     };
     let shell = |period, material| Horosphere {
+        fog: Default::default(),
         spacing: 1.0,
         pose: ground,
         faces: Some(Faces {
@@ -282,9 +284,9 @@ fn shell_openings_depth_sidedness_and_ambient_are_independent() -> Result<()> {
         }),
         edges: None,
     };
-    let mut center = |horosphere, eye: Pose, plane: Option<f64>| -> Result<_> {
+    let mut center = |horosphere: Horosphere, eye: Pose, plane: Option<f64>| -> Result<_> {
         let mut objects = Objects {
-            horospheres: vec![horosphere],
+            horospheres: vec![horosphere.prepare()],
             ..Objects::default()
         };
         if let Some(d) = plane {
@@ -372,6 +374,7 @@ fn shell_openings_depth_sidedness_and_ambient_are_independent() -> Result<()> {
     let green = Material::emissive([0.0, 1.0, 0.0]);
     let yellow = Material::emissive([1.0, 1.0, 0.0]);
     let mut parts = Horosphere {
+        fog: Default::default(),
         spacing: 1.0,
         pose: ground,
         faces: Some(Faces {
@@ -416,5 +419,203 @@ fn shell_openings_depth_sidedness_and_ambient_are_independent() -> Result<()> {
     assert_eq!(center(parts, rim_in, None)?, color::BLACK.to_rgba_f16());
     parts.edges = None;
     assert_eq!(center(parts, rim_out, None)?, color::BLACK.to_rgba_f16());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a graphics adapter"]
+fn interior_fog_obeys_beer_lambert_through_openings_without_suns() -> Result<()> {
+    let library = headless_library()?;
+    let size = (65, 65);
+    let mut target = library
+        .texturing()
+        .render_texture(size, Default::default())?;
+    let shader = projection::shader(&library, &[], AmbientLight { night: [0.5; 3] }, None)?;
+    let blue = Material::emissive([0., 0., 1.]);
+    let mut hall = Horosphere {
+        pose: Pose::identity(),
+        spacing: 1.0,
+        fog: crate::config::HorosphereFog {
+            density: 0.6,
+            ..Default::default()
+        },
+        faces: Some(Faces {
+            opening_period: 2,
+            exterior: Some(blue),
+            interior: Some(Material {
+                emission: [1., 0., 0.],
+                ambient: [0., 0., 1.],
+                ..Material::default()
+            }),
+        }),
+        edges: Some(Edges {
+            width: 0.1,
+            exterior: None,
+            interior: Some(Material::emissive([0., 1., 0.])),
+        }),
+    };
+    let eye = |h: f64, angle| Pose::identity().move_local([0., 0., h.ln()], [0., angle, 0.], 1.);
+    let mut render =
+        |shells: Vec<Horosphere>, eye: Pose, plane: Option<f64>, fov| -> Result<Vec3> {
+            let camera = Camera::new(library.state(), projection::camera_matrix(size, fov, 0.005));
+            let mut objects = Objects {
+                horospheres: shells.into_iter().map(Horosphere::prepare).collect(),
+                ..Objects::default()
+            };
+            if let Some(d) = plane {
+                objects.planes.push(Object {
+                    shape: InfinitePlane,
+                    pose: eye.move_local([0., 0., -d], [0.; 3], 1.)?,
+                    material: blue,
+                });
+            }
+            let frame = snapshot(
+                &mut target,
+                &camera,
+                &projection::prepare(&objects, eye, &shader)?,
+            )?;
+            let pixel = frame.data()[32 * 65 + 32];
+            Ok(Vec3::new(
+                pixel.r.to_f32(),
+                pixel.g.to_f32(),
+                pixel.b.to_f32(),
+            ))
+        };
+    // Independent area integration: the hyperbolic area element on the facet
+    // hemisphere is proportional to du dv / h^3. Sample a twelfth of the hexagon.
+    let rim_fraction = |width: f64| {
+        let r2: f64 = 1.0 / 3.0;
+        let band = (0.5 * width).sinh() * ((1.0 + 0.25 * r2) / (1.0 + r2)).sqrt();
+        let (mut rim, mut total) = (0., 0.);
+        for i in 0..256 {
+            let x = 0.5 * ((i as f64 + 0.5) / 256.).sqrt();
+            for j in 0..256 {
+                let y = x * (j as f64 + 0.5) / (3.0_f64.sqrt() * 256.);
+                let h = (1.0 + r2 - x * x - y * y).sqrt();
+                let area = h.powi(-3);
+                total += area;
+                if 0.5 - x <= h * band {
+                    rim += area;
+                }
+            }
+        }
+        (rim / total) as f32
+    };
+    let compare = |actual: Vec3, expected: Vec3| {
+        assert!(
+            actual.abs_diff_eq(expected, 0.006),
+            "{actual} vs {expected}"
+        );
+    };
+    let boundary = hall.facet_radius();
+    let inside = eye(boundary * 1.6, PI)?;
+    for width in [0.1, 0.2] {
+        hall.edges.as_mut().unwrap().width = width;
+        let rim = rim_fraction(width);
+        let mean = Vec3::new(0.75 * (1. - rim), rim, 0.);
+        for shift in [0., 0.012, -0.008] {
+            let moved = inside.move_local([shift, 0., 0.], [0., shift, 0.], 1.)?;
+            compare(render(vec![hall], moved, None, 0.8)?, mean);
+        }
+    }
+    // Enter through a missing face at d=0.5. A blue plane in front is clear.
+    // The one at d=1.5 receives exactly one curvature radius of attenuation.
+    hall.edges = None;
+    let mean = 0.75 * Vec3::X;
+    let outside = eye(boundary * (-0.5_f64).exp(), PI)?;
+    compare(render(vec![hall], outside, Some(0.25), 1.)?, Vec3::Z);
+    for density in [0., 0.15, 0.6, 1.5] {
+        hall.fog.density = density;
+        for fov in [0.35, 1.0] {
+            compare(
+                render(vec![hall], outside, Some(1.5), fov)?,
+                mean.lerp(Vec3::Z, (-density).exp()),
+            );
+        }
+    }
+    // Looking out through a window only integrates up to the exit. Moving the
+    // backdrop farther away adds no fog. Looking away from the volume adds none.
+    let outside_view = eye(boundary * 0.8_f64.exp(), 0.)?;
+    for d in [1.1, 2.5] {
+        compare(
+            render(vec![hall], outside_view, Some(d), 0.8)?,
+            mean.lerp(Vec3::Z, (-0.8 * hall.fog.density).exp()),
+        );
+    }
+    compare(
+        render(vec![hall], eye(boundary * 0.5, 0.)?, Some(1.), 0.8)?,
+        Vec3::Z,
+    );
+
+    // Coincident volumes add extinction and mix their sources in density ratio.
+    let mut green = hall;
+    green.fog.density = 0.5;
+    green.faces.as_mut().unwrap().interior = Some(Material::emissive([0., 1., 0.]));
+    let mixed = 0.75 * Vec3::new(0.75, 0.25, 0.);
+    for shells in [vec![hall, green], vec![green, hall]] {
+        compare(
+            render(shells, outside, Some(1.5), 1.)?,
+            mixed.lerp(Vec3::Z, (-2.0_f32).exp()),
+        );
+    }
+
+    // The integral of smoothstep(u) from zero to u is u³ - u⁴/2.
+    hall.fog.start_distance = 1.;
+    hall.fog.transition_width = 2.;
+    let optical_depth = |d: f64| {
+        let u = ((d - 1.) / 2.).clamp(0., 1.);
+        f64::from(hall.fog.density) * (2. * u.powi(3) * (1. - 0.5 * u) + (d - 3.).max(0.))
+    };
+    for d in [0.5, 1.0, 1.2, 2.0, 2.8, 3.0, 3.4] {
+        compare(
+            render(vec![hall], inside, Some(d), 0.6)?,
+            mean.lerp(Vec3::Z, (-optical_depth(d)).exp() as f32),
+        );
+    }
+    // Enter halfway through the transition. The clear distance is measured
+    // from the eye even when the first part of the ray runs outside the shell.
+    let entry: f64 = 1.5;
+    let doorway = eye(boundary * (-entry).exp(), PI)?;
+    let t = (optical_depth(entry) - optical_depth(2.5)).exp() as f32;
+    compare(
+        render(vec![hall], doorway, Some(2.5), 1.)?,
+        mean.lerp(Vec3::Z, t),
+    );
+    // Leave halfway through the ramp. Empty space beyond the exit stays clear.
+    let exit = 1.8;
+    let looking_out = eye(boundary * f64::exp(exit), 0.)?;
+    compare(
+        render(vec![hall], looking_out, Some(3.4), 1.)?,
+        mean.lerp(Vec3::Z, (-optical_depth(exit)).exp() as f32),
+    );
+    let mut sharp = hall;
+    sharp.fog.transition_width = 0.;
+    compare(render(vec![sharp], inside, Some(0.8), 1.)?, Vec3::Z);
+    compare(
+        render(vec![sharp], inside, Some(2.), 1.)?,
+        mean.lerp(Vec3::Z, (-sharp.fog.density).exp()),
+    );
+
+    // A numerical transport reference for two different, overlapping ramps.
+    green.fog.start_distance = 0.3;
+    green.fog.transition_width = 2.2;
+    let mut expected = Vec3::Z;
+    let step = 3.5 / 4096.;
+    for i in (0..4096).rev() {
+        let d = (i as f32 + 0.5) * step;
+        let local = |fog: crate::config::HorosphereFog| {
+            let u = ((d - fog.start_distance) / fog.transition_width).clamp(0., 1.);
+            fog.density * u * u * (3. - 2. * u)
+        };
+        let (red, green) = (local(hall.fog), local(green.fog));
+        let density = red + green;
+        if density > 0. {
+            let source = 0.75 * Vec3::new(red, green, 0.) / density;
+            expected = source.lerp(expected, (-step * density).exp());
+        }
+    }
+    for shells in [vec![green, hall], vec![hall, green]] {
+        compare(render(shells, inside, Some(3.5), 1.)?, expected);
+    }
     Ok(())
 }

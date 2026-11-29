@@ -14,6 +14,7 @@ use wgame::{
 
 mod atmosphere;
 mod config;
+mod fog;
 #[cfg(test)]
 mod gpu_tests;
 mod input;

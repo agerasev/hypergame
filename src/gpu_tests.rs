@@ -934,7 +934,7 @@ fn atmosphere_matches_rayleigh_quadrature_to_surfaces_and_open_sky() -> Result<(
     let horizon_pitch = -height.tanh().asin();
     // Use direct numerical quadrature of the finite solar disk's Rayleigh phase
     // moment at each position. This reference never solves a layer intersection.
-    let reference = |eye: Pose, limit: f64, sun: &Sun| {
+    let reference = |eye: Pose, limit: f64, sun: &Sun, transmission: &dyn Fn(f64) -> f64| {
         let start = eye.apply_vector([1.0, 0.0, 0.0, 0.0]);
         let forward = eye.apply_vector([0.0, 0.0, 0.0, -1.0]);
         let step = limit / 16384.0;
@@ -954,7 +954,7 @@ fn atmosphere_matches_rayleigh_quadrature_to_surfaces_and_open_sky() -> Result<(
             let cap_cos = q.abs() / cosh_d;
             let mu = (a * s + b * c) / cosh_d;
             let moment = cap_cos * (1.0 - cap_cos.powi(2)) * (3.0 * mu * mu - 1.0) / 16.0;
-            sum += step * (0.5 * (1.0 - cap_cos) + moment);
+            sum += step * (0.5 * (1.0 - cap_cos) + moment) * transmission(distance);
         }
         sum
     };
@@ -994,7 +994,7 @@ fn atmosphere_matches_rayleigh_quadrature_to_surfaces_and_open_sky() -> Result<(
             .iter()
             .map(|sun| {
                 Vec3::from(sun.scattering_radiance).as_dvec3()
-                    * reference(eye, hit.unwrap_or(24.0), sun)
+                    * reference(eye, hit.unwrap_or(24.0), sun, &|_| 1.0)
             })
             .sum();
         for (i, value) in [pixel.r, pixel.g, pixel.b].into_iter().enumerate() {
@@ -1005,6 +1005,65 @@ fn atmosphere_matches_rayleigh_quadrature_to_surfaces_and_open_sky() -> Result<(
                 "{label}: {actual} vs {expected}"
             );
         }
+    }
+    // A finite ray wholly inside both media sees the hall's own red source
+    // plus solar scattering attenuated from each point where it was produced.
+    let eye = eye_at(Pose::identity(), height, FRAC_PI_2)?;
+    let distance = 0.55;
+    let density = 1.2;
+    let mut shell = crate::world::horosphere::Horosphere {
+        spacing: 0.3,
+        pose: Pose::identity().move_local([0., 0., -0.5], [0.; 3], 1.)?,
+        fog: crate::config::HorosphereFog {
+            density: density as f32,
+            ..Default::default()
+        },
+        faces: Some(crate::config::Faces {
+            opening_period: 0,
+            exterior: None,
+            interior: Some(Material::emissive([1., 0., 0.])),
+        }),
+        edges: None,
+    };
+    let mut scene = Objects {
+        planes: vec![Object {
+            shape: InfinitePlane,
+            pose: eye.move_local([0., 0., -distance], [0.; 3], 1.)?,
+            material: Material::default(),
+        }],
+        ..Objects::default()
+    };
+    for (clear, width) in [(0., 0.), (0.1, 0.3)] {
+        shell.fog.start_distance = clear;
+        shell.fog.transition_width = width;
+        scene.horospheres = vec![shell.prepare()];
+        let transmission = |d: f64| {
+            let past_start = (d - f64::from(clear)).max(0.);
+            let w = f64::from(width);
+            let integrated = if w > 0. {
+                let u = (past_start / w).min(1.);
+                w * u.powi(3) * (1. - 0.5 * u) + (past_start - w).max(0.)
+            } else {
+                past_start
+            };
+            (-density * integrated).exp()
+        };
+        let frame = snapshot(
+            &mut target,
+            &camera,
+            &projection::prepare(&scene, eye, &shader)?,
+        )?;
+        let p = frame.data()[32 * 65 + 32];
+        let actual = Vec3::new(p.r.to_f32(), p.g.to_f32(), p.b.to_f32());
+        let mut expected = wgame::glam::DVec3::X * (1.0 - transmission(distance));
+        for sun in &suns {
+            expected += Vec3::from(sun.scattering_radiance).as_dvec3()
+                * reference(eye, distance, sun, &transmission);
+        }
+        assert!(
+            actual.abs_diff_eq(expected.as_vec3(), 0.005),
+            "{actual} vs {expected}"
+        );
     }
     Ok(())
 }
