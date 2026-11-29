@@ -72,10 +72,10 @@ fn add_fog(medium: vec4<f32>, volume: FogVolume, fraction: f32) -> vec4<f32> {
 }
 
 fn medium_radiance(surface: vec3<f32>, direction: vec3<f32>, end: f32) -> vec3<f32> {
-    if air.fog_count == 0u && air.count == 0u { return surface; }
+    if air.fog_count == 0u && air.count + air.sprite_count == 0u { return surface; }
     let ray = normalize(direction);
     var air_z = vec2(0.0);
-    if air.count > 0u { air_z = air_interval(ray,end); }
+    if air.count + air.sprite_count > 0u { air_z = air_interval(ray,end); }
     if air.fog_count == 0u { return surface + solar_glow(ray,air_z); }
 
     let limit = ray_distance(end);

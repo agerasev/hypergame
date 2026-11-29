@@ -16,7 +16,7 @@ use wgame::{
 
 use crate::pose::Pose;
 use crate::{
-    atmosphere::{AirBindings, Atmosphere},
+    atmosphere::{AirBindings, Atmosphere, SPRITE_SLICES},
     config::AmbientLight,
     fog::FogUpload,
     world::{MAX_SUNS, Objects, Sun},
@@ -33,7 +33,10 @@ pub(crate) struct Shader {
     sky: MeshShader<()>,
     air: AirBindings,
     mesh: MeshShader<Instance>,
-    horosphere: MeshShader<horospheres::HorosphereInstance>,
+    exterior: MeshShader<horospheres::HorosphereInstance>,
+    dense_exterior: MeshShader<horospheres::HorosphereInstance>,
+    two_sided: MeshShader<horospheres::HorosphereInstance>,
+    exterior_meshes: horospheres::ExteriorMeshes,
     tile_mesh: MeshShader<Instance>,
     tile_cache: TileCache,
     plane: MeshShader<Instance>,
@@ -93,7 +96,7 @@ pub(crate) fn shader(
     let state = library.state();
     let device = state.device();
     let light = SurfaceLights::new(device, suns, ambient)?;
-    let air = AirBindings::new(device, atmosphere, suns)?;
+    let air = AirBindings::new(device, state.queue(), atmosphere, suns)?;
     let display = display_rgb(state.format());
     let surface_vertex = |eye_point: &str| {
         format!(
@@ -121,7 +124,7 @@ pub(crate) fn shader(
         )
     };
     let shared_source = format!(
-        "const MAX_SUNS: u32 = {MAX_SUNS}u;\nconst SURFACES_PER_BATCH: u32 = {SURFACES_PER_BATCH}u;\nconst MAX_FOG_VOLUMES: u32 = {}u;\n{}",
+        "const MAX_SUNS: u32 = {MAX_SUNS}u;\nconst SURFACES_PER_BATCH: u32 = {SURFACES_PER_BATCH}u;\nconst MAX_FOG_VOLUMES: u32 = {}u;\nconst SPRITE_SLICES: u32 = {SPRITE_SLICES}u;\n{}",
         air.fog.capacity(),
         concat!(
             include_str!("lighting.wgsl"),
@@ -150,11 +153,16 @@ pub(crate) fn shader(
             "let linear = medium_radiance(color.rgb, input.eye_point.xyz, 0.0); color = vec4<f32>({display}, 1.0);"
         ));
     let sky = MeshShader::new(shapes, sky_config, &layouts)?;
-    let horosphere = MeshShader::new(
-        shapes,
-        horospheres::config(&shared_source, display),
-        &[light.horosphere_layout.clone(), air.layout.clone()],
-    )?;
+    let shell_shader = |config| {
+        MeshShader::new(
+            shapes,
+            config,
+            &[light.horosphere_layout.clone(), air.layout.clone()],
+        )
+    };
+    let exterior = shell_shader(horospheres::exterior_config(&shared_source, display))?;
+    let dense_exterior = shell_shader(horospheres::config(&shared_source, display, true))?;
+    let two_sided = shell_shader(horospheres::config(&shared_source, display, false))?;
     let surface_shaders = |mut surface: ShaderConfig| -> Result<_> {
         let global = MeshShader::new(shapes, surface.clone(), &layouts)?;
         surface.vertex_source =
@@ -169,7 +177,10 @@ pub(crate) fn shader(
     let (plane, tile_plane) = surface_shaders(config)?;
     Ok(Shader {
         sky,
-        horosphere,
+        exterior,
+        dense_exterior,
+        two_sided,
+        exterior_meshes: Default::default(),
         air,
         mesh,
         tile_mesh,

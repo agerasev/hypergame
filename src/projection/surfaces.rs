@@ -92,7 +92,7 @@ impl SurfaceLights {
         let horosphere_layout = Self::layout_for(
             device,
             "Horosphere lighting",
-            wgpu::ShaderStages::FRAGMENT,
+            wgpu::ShaderStages::VERTEX_FRAGMENT,
             size_of::<super::horospheres::ShellUniform>() as u64,
         );
         let parameters = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

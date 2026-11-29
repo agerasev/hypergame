@@ -116,6 +116,21 @@ color. Pines have a `bark` color and three foliage tiers named `foliage.lower`,
 Each Sun has a permanent noon at the foot of its perpendicular to Earth.
 As you walk away, its disk shrinks and approaches the horizon.
 
+Each Sun can set `detail_range = [start, end]` in its `[[suns]]` entry.
+Distances are measured on Earth from the observer’s ground position to that
+Sun’s noon point. The demo uses `[4.0, 6.0]` in curvature radii. Up to the
+first distance the renderer integrates the Sun disk lighting and atmospheric
+scattering. Between the two distances its direct, transmitted and ambient
+surface lighting fades out, and the analytic atmosphere blends into a
+precomputed sprite. Beyond the second distance only the sprite supplies
+that Sun’s atmospheric glow. The Sun disk retains its geometric depth and
+emission throughout. Omitting the range keeps full detail at every distance.
+
+The sprite stores cumulative scattering at successive depths, so a foreground
+surface can cut off the glow. Each sprite is baked from its Sun’s altitude
+and the atmosphere height when loading or reloading the world.
+[Atmosphere sprites](src/atmosphere/sprites.rs)
+
 Each Sun owns a `[suns.vegetation]` table with one Gaussian ground-distance
 profile for each species it supports. Omit a species to give it no
 contribution from that Sun, or set `vegetation = {}` on a Sun with no biome.
@@ -216,8 +231,9 @@ while turning off its sky glow.
 
 Each `Object<S>` has a shape, a hyperbolic pose, and a material. Earth, Sun,
 and stars use the `InfinitePlane` shape. Trees and grass use indexed Wgame
-polygons. Faceted horospheres use a depth-writing Wgame mesh shader. All three shapes use the
-same material blend. Transmission lights the backlit portion of a surface,
+polygons. A nearby faceted horosphere with an enabled interior uses one Wgame
+shader for both sides. All three shapes use the same material blend.
+Transmission lights the backlit portion of a surface,
 which still occludes objects behind it.
 [Scene construction](src/world.rs)
 
@@ -253,6 +269,14 @@ makes the part transparent from that side. An explicitly empty material
 The sky Moon uses only exterior faces. The vault and hall have stone faces
 and emissive seams with distinct inside and outside colors.
 
+Set `interior_distance` in a `[[horospheres]]` entry to enable its interior
+and fog. The cutoff measures approach to the
+reference horoball, so the interior stays active however far you walk into
+the hall. Beyond the cutoff, gaps in the exterior show the interior's mean
+emission at the depth of the front facet. This reuses the fog source color
+even when fog density is zero. Omit `interior_distance` for an exterior-only
+object whose openings stay transparent at every distance.
+
 Each shell has its own optional fog profile. The hall uses
 
 ```toml
@@ -284,13 +308,19 @@ the first visible surface. The fog also scatters light in a world without Suns.
 Solar scattering in the atmosphere has its own settings.
 [Horosphere fog shader](src/fog.wgsl)
 
-The rasterizer draws one screen-space quad per visible shell. At each ray
-crossing the shader checks the nearby hexagons, then shades the nearest
-visible part and writes its depth. A ray through an opening can see the inner
-wall on the far side. Beyond about four million facet widths, where the lattice
-exceeds shader precision, the shader draws a smooth surface for enabled face
-materials and drops the unresolved edge bands.
-[Horosphere shader](src/projection/horosphere.wgsl)
+The exterior-only draw caches a finite hexagon mesh for each facet spacing.
+A facet with chart center `c` and circumradius `r` faces an eye at `(u,v,h)`
+only when `|c − (u,v)|² + h² < 1 + r²`. The limit at `h = 0` bounds all
+possible exterior facets. Camera motion recenters the patch by whole cells
+and updates the eye transform. The rasterizer supplies triangle depth.
+This draw applies solar atmosphere to both solid surfaces and filled openings.
+
+For exceptionally fine lattices whose patch radius exceeds 64 center spacings,
+an analytic exterior shader writes depth to bound mesh memory. Within
+`interior_distance`, one analytic draw handles both sides of a shell with
+interior materials. A ray that passes through a doorway can hit the far wall.
+The shader writes the depth of the nearest solid hit and integrates fog up to it.
+[Exterior mesh](src/projection/horospheres/exterior.rs) · [Shell intersection shader](src/projection/horosphere.wgsl)
 
 Wgame draws the atmospheric sky first. A depth-tested pass then draws complete
 planes using a shared pair of triangles. The plane shader clips each pair to
@@ -341,3 +371,5 @@ planes, and exercise illumination independently of the demo layout.
 CPU tests cover walking speed, horizon alignment, and jump
 height and landing. The windowed smoke check exercises walking, looking,
 jumping, reloading in flight, landing, resize, and presentation.
+
+[Renderer benchmark and per-stage frame times](benchmarks/renderer.md)

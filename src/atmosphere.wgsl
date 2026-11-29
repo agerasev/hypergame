@@ -4,16 +4,44 @@ struct AirSun {
     plane: vec4<f32>,
     scattering: vec4<f32>, // effective RGB scattering radiance of this Sun
 };
+struct AirSprite {
+    axis: vec4<f32>, // direction to noon, sinh(distance to noon)
+    up: vec4<f32>, // projected Earth normal, first depth slice
+    tint: vec4<f32>, // linear radiance scale, exp(-distance to noon)
+}
 struct AirFrame {
     earth: vec4<f32>,
     sinh_height: f32,
     count: u32,
     fog_count: u32,
+    sprite_count: u32,
     suns: array<AirSun, MAX_SUNS>,
+    surface_weights: vec4<f32>,
+    sprite_min_cos: vec4<f32>,
+    sprites: array<AirSprite,MAX_SUNS>,
     tile_real: vec4<f32>,  // tile-to-eye projective quaternion pair
     tile_imag: vec4<f32>,
 };
 @group(3) @binding(0) var<uniform> air: AirFrame;
+
+@group(3) @binding(2) var sun_sprite: texture_3d<f32>;
+@group(3) @binding(3) var sprite_sampler: sampler;
+
+fn sprite_glow(sprite: AirSprite, min_cos: f32, ray: vec3<f32>, z: vec2<f32>) -> vec3<f32> {
+    let facing = dot(ray,sprite.axis.xyz);
+    if facing < min_cos || facing <= 0.0 { return vec3(0.0); }
+    let right = cross(sprite.up.xyz,sprite.axis.xyz);
+    let footprint = vec2(abs(dot(ray,right)),max(0.0,dot(ray,sprite.up.xyz))/air.sinh_height)
+                  * (sprite.axis.w/facing);
+    let dims = vec3<f32>(textureDimensions(sun_sprite));
+    let uv = (1.0-1.0/(1.0+footprint))+0.5/dims.xy;
+    // h = z * exp(distance to noon) in the distant parallel-ray chart.
+    let t = z / (z+sprite.tint.w);
+    let slices = (sprite.up.w+0.5+f32(SPRITE_SLICES-1u)*t)/dims.z;
+    let before = textureSampleLevel(sun_sprite,sprite_sampler,vec3(uv,slices.x),0.0).r;
+    let after = textureSampleLevel(sun_sprite,sprite_sampler,vec3(uv,slices.y),0.0).r;
+    return sprite.tint.rgb * max(0.0,after-before);
+}
 
 // Along a unit eye ray, z=exp(-distance/R) goes from 1 at the eye to 0 at infinity.
 // The signed sinh-distance to a plane is (a+b)/(2z) + (a-b)z/2.
@@ -78,5 +106,14 @@ fn solar_glow(direction: vec3<f32>, z: vec2<f32>) -> vec3<f32> {
         let sun = air.suns[i];
         glow += sun.scattering.rgb * sun_scattering(sun.plane, direction, z);
     }
+    for (var i = 0u; i < air.sprite_count; i++) {
+        glow += sprite_glow(air.sprites[i],air.sprite_min_cos[i],direction,z);
+    }
     return glow;
+}
+
+fn exterior_radiance(lit: vec3<f32>, ray: vec3<f32>, end: f32) -> vec3<f32> {
+    if air.count + air.sprite_count == 0u { return lit; }
+    let direction = normalize(ray);
+    return lit + solar_glow(direction, air_interval(direction,end));
 }

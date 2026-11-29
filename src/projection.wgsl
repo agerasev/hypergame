@@ -28,7 +28,7 @@ fn illuminate(input: VaryingData) -> vec3<f32> {
     if rho2 <= 0.0 { return input.emission + input.ambient * lighting.night.rgb; }
     if all(input.reflection == vec3<f32>(0.0)) && all(input.transmission == vec3<f32>(0.0)) {
         if all(input.ambient == vec3<f32>(0.0)) { return input.emission; }
-        return surface_light(material, planes, k, sqrt(rho2), vec4<f32>(0.0));
+        return surface_light(air.surface_weights.xyz, material, planes, k, sqrt(rho2), vec4<f32>(0.0));
     }
 
     // Orient the interpolated vertex normal to the visible side of the triangle.
@@ -44,5 +44,5 @@ fn illuminate(input: VaryingData) -> vec3<f32> {
     let normal2 = dot(n,n) - nw*nw;
     var normal = vec4<f32>(0.0);
     if normal2 > 0.0 { normal = vec4<f32>(n,nw) / sqrt(normal2); }
-    return surface_light(material, planes, k, sqrt(rho2), normal);
+    return surface_light(air.surface_weights.xyz, material, planes, k, sqrt(rho2), normal);
 }

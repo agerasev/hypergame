@@ -1,13 +1,3 @@
-// Local half-space (u,v,h). A face of circumradius r and center c is the
-// geodesic plane |uv-c|²+h²=1+r², clipped to the hexagon nearest c.
-struct ShellUniform {
-    planes: array<vec4<f32>, MAX_SUNS>,
-    materials: array<SurfaceMaterial, 4>, // face exterior/interior, edge exterior/interior
-    grid: vec4<f32>,
-    parts: vec4<f32>,
-}
-@group(2) @binding(1) var<uniform> shell: ShellUniform;
-
 struct ShellHit {
     part: u32,
     travel: f32, // eye Klein radius tanh(distance); zero is a miss
@@ -16,7 +6,8 @@ struct ShellHit {
     normal: vec4<f32>,
 }
 
-const ROW_PITCH = 0.8660254037844386;
+const DISTANT_OPENING = 4u;
+
 const HEX_NEIGHBORS = array<vec2<f32>, 7>(
     vec2(0.,0.), vec2(1.,0.), vec2(0.,1.), vec2(-1.,1.),
     vec2(-1.,0.), vec2(0.,-1.), vec2(1.,-1.));
@@ -46,16 +37,15 @@ fn shell_hit(eye_h: f32, direction: vec3<f32>, displacement: vec2<f32>, h: f32,
     return ShellHit(select(1u,0u,entering), min(1.0,dot(k,direction)), rho, k, select(normal,-normal,entering));
 }
 
-fn trace_horosphere(eye: vec3<f32>, direction: vec3<f32>, near: f32) -> ShellHit {
+fn trace_horosphere(eye: vec3<f32>, direction: vec3<f32>, near: f32, exterior_only: bool) -> ShellHit {
     var best: ShellHit;
     let grid = shell.grid;
-    let exterior_only = shell.parts.y == 0.0 && shell.parts.w == 0.0;
     let width = grid.x;
-    let period = i32(grid.y);
-    let phase = vec2<i32>(grid.zw);
     let r = width / sqrt(3.0);
     let r2 = r*r;
     let radius = sqrt(1.0+r2);
+    let fill_openings = exterior_only && shell.opening.w > 0.0;
+    let can_enter = eye.z < radius && (shell.parts.x > 0.0 || shell.parts.z > 0.0 || fill_openings);
     let b = length(direction.xy);
     let a = direction.z;
     let discriminant = (eye.z-b)*(eye.z+b);
@@ -69,7 +59,9 @@ fn trace_horosphere(eye: vec3<f32>, direction: vec3<f32>, near: f32) -> ShellHit
     // distance r of one of those two crossings, toward the semicircle's apex.
     for (var side = -1; side <= 1; side += 2) {
         let branch = f32(side)*root;
-        if exterior_only && side == 1 && root > b*r { break; } // only exits on this branch
+        // Away from tangency the two candidate neighborhoods are disjoint:
+        // the first can only contain entering hits, the second only exits.
+        if root > b*r && ((side < 0 && !can_enter) || (side > 0 && exterior_only)) { continue; }
         var base: f32;
         if f32(side)*a < 0.0 {
             base = ((1.0-eye.z)*(1.0+eye.z))*b/(eye.z*a-branch);
@@ -83,8 +75,13 @@ fn trace_horosphere(eye: vec3<f32>, direction: vec3<f32>, near: f32) -> ShellHit
         // Beyond the resolvable lattice use the limiting smooth normal and surface.
         // This also avoids converting unbounded chart coordinates to integer IDs.
         if max(abs(anchor.x),abs(anchor.y)) / width >= 4194304.0 {
-            let hit = shell_hit(eye.z,direction,base*along,1.0,-base*along,1.0,side < 0);
-            if shell.parts[hit.part] > 0.0 && hit.travel >= near && (best.travel == 0.0 || hit.travel < best.travel) {
+            if (side < 0 && !can_enter) || (side > 0 && exterior_only) { continue; }
+            var hit = shell_hit(eye.z,direction,base*along,1.0,-base*along,1.0,side < 0);
+            if shell.parts[hit.part] == 0.0 {
+                if !fill_openings { continue; }
+                hit.part = DISTANT_OPENING;
+            }
+            if hit.travel >= near && (best.travel == 0.0 || hit.travel < best.travel) {
                 best = hit;
             }
             continue;
@@ -109,16 +106,15 @@ fn trace_horosphere(eye: vec3<f32>, direction: vec3<f32>, near: f32) -> ShellHit
             // Intrinsic distance to the nearest side on this geodesic facet.
             // margin/h is sinh(distance to its vertical plane); the uploaded
             // threshold includes the projection of that plane's normal onto the facet.
-            let p = abs(footprint);
-            let margin = 0.5*width - max(p.x, 0.5*p.x + ROW_PITCH*p.y);
+            let margin = edge_margin(footprint);
             let face = select(1u,0u,slope > 0.0);
             let band = shell.parts[face + 2u];
             let edge = band > 0.0 && margin <= h*band;
-            let hole = period > 0 && all((vec2<i32>(id) + phase) % vec2<i32>(max(1,period)) == vec2<i32>(0));
-            if !edge && (shell.parts[face] == 0.0 || hole) { continue; }
+            let opening = !edge && (shell.parts[face] == 0.0 || missing_face(id));
+            if opening && !fill_openings { continue; }
             var hit = shell_hit(eye.z,direction,(base+step)*along,h,
                                 delta-base*along,radius,slope > 0.0);
-            hit.part = select(face, face+2u, edge);
+            hit.part = select(select(face, face+2u, edge), DISTANT_OPENING, opening);
             if hit.travel >= near && (best.travel == 0.0 || hit.travel < best.travel) {
                 best = hit;
             }

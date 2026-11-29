@@ -1,8 +1,10 @@
 //! Camera-relative data shared by the sky and every opaque surface.
+mod sprites;
 use anyhow::{Result, ensure};
 use bytemuck::{Pod, Zeroable};
+pub(crate) use sprites::SLICES as SPRITE_SLICES;
 use wgame::{
-    glam::{Vec3, Vec4},
+    glam::{DVec3, Vec3, Vec4},
     shapes::material::MaterialBinding,
 };
 use wgpu::util::DeviceExt;
@@ -10,7 +12,7 @@ use wgpu::util::DeviceExt;
 use crate::{
     fog::FogVolumes,
     pose::Pose,
-    world::{InfinitePlane, MAX_SUNS, Sun},
+    world::{InfinitePlane, MAX_SUNS, Sun, SunDetail},
 };
 
 #[derive(Clone, Copy)]
@@ -26,8 +28,24 @@ pub(crate) struct AirBindings {
     device: wgpu::Device,
     atmosphere: Option<Atmosphere>,
     /// Only Suns with a nonzero contribution to scattering are uploaded.
-    sources: Vec<(Pose, Vec3)>,
+    sources: Vec<AirSource>,
+    sprites: sprites::Atlas,
+    surface_details: Vec<Option<SunDetail>>,
     pub(crate) fog: FogVolumes,
+}
+
+struct AirSource {
+    pose: Pose,
+    color: Vec3,
+    sprite: Option<(SunDetail, usize)>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct AirSprite {
+    axis: [f32; 4],
+    up: [f32; 4],
+    tint: [f32; 4],
 }
 
 #[repr(C)]
@@ -44,8 +62,11 @@ pub(crate) struct AirFrame {
     sinh_height: f32,
     count: u32,
     fog_count: u32,
-    padding: u32,
+    sprite_count: u32,
     suns: [AirSun; MAX_SUNS],
+    surface_weights: [f32; 4],
+    sprite_min_cos: [f32; 4],
+    sprites: [AirSprite; MAX_SUNS],
 }
 
 #[repr(C)]
@@ -67,6 +88,7 @@ pub(crate) fn frame_uniform(air: AirFrame, [real, imag]: [Vec4; 2]) -> FrameUnif
 impl AirBindings {
     pub(crate) fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         atmosphere: Option<Atmosphere>,
         suns: &[Sun],
     ) -> Result<Self> {
@@ -75,6 +97,7 @@ impl AirBindings {
             "too many Suns for the atmospheric shader"
         );
         let mut sources = Vec::new();
+        let mut heights = Vec::new();
         if let Some(atmosphere) = atmosphere {
             ensure!(
                 atmosphere.height > 0.0 && (atmosphere.height.sinh() as f32).is_finite(),
@@ -100,9 +123,24 @@ impl AirBindings {
                         && normal[3].is_sign_positive() == normal[0].is_sign_positive(),
                     "each scattering Sun must lie above the entire atmospheric layer"
                 );
-                sources.push((sun.pose, scattering));
+                let sprite = sun.detail.map(|detail| {
+                    let layer = heights.len();
+                    heights.push(detail.altitude);
+                    (detail, layer)
+                });
+                sources.push(AirSource {
+                    pose: sun.pose,
+                    color: scattering,
+                    sprite,
+                });
             }
         }
+        let sprites = sprites::Atlas::new(
+            device,
+            queue,
+            &heights,
+            atmosphere.map_or(1., |air| air.height),
+        );
         let fog = FogVolumes::new(device);
         let uniform = |binding, visibility, size| wgpu::BindGroupLayoutEntry {
             binding,
@@ -123,6 +161,22 @@ impl AirBindings {
                     size_of::<FrameUniform>() as u64,
                 ),
                 uniform(1, wgpu::ShaderStages::FRAGMENT, fog.buffer.size()),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         Ok(Self {
@@ -130,6 +184,12 @@ impl AirBindings {
             layout,
             atmosphere,
             sources,
+            sprites,
+            surface_details: suns
+                .iter()
+                .filter(|s| s.surface_radiance != [0.; 3])
+                .map(|s| s.detail)
+                .collect(),
             fog,
         })
     }
@@ -141,6 +201,9 @@ impl AirBindings {
     pub(crate) fn words(&self, view: Pose, fog_count: u32) -> Result<AirFrame> {
         let mut frame = AirFrame::zeroed();
         frame.fog_count = fog_count;
+        for (weight, detail) in frame.surface_weights.iter_mut().zip(&self.surface_details) {
+            *weight = detail.map_or(Ok(1.), |d| d.near_weight(view))?;
+        }
         if let Some(atmosphere) = self.atmosphere {
             let plane = |pose| -> Result<[f32; 4]> {
                 let [w, x, y, z] = view.chain(pose)?.apply_vector(InfinitePlane::NORMAL);
@@ -153,10 +216,42 @@ impl AirBindings {
             };
             frame.earth = plane(&atmosphere.ground)?;
             frame.sinh_height = atmosphere.height.sinh() as f32;
-            frame.count = self.sources.len() as u32;
-            for (out, (pose, scattering)) in frame.suns.iter_mut().zip(&self.sources) {
-                out.plane = plane(pose)?;
-                out.scattering = scattering.extend(0.0).to_array();
+            for source in &self.sources {
+                let mut weight = 1.;
+                if let Some((detail, layer)) = source.sprite {
+                    weight = detail.near_weight(view)?;
+                    if weight < 1. {
+                        let relative = view.chain(&detail.noon)?;
+                        let spatial = |[_, x, y, z]: [f64; 4]| DVec3::new(x, y, z);
+                        let center = spatial(relative.apply_vector([1., 0., 0., 0.]));
+                        let radius = center.length();
+                        let axis = center / radius;
+                        let vertical = spatial(relative.apply_vector(InfinitePlane::NORMAL));
+                        let up = (vertical - axis * vertical.dot(axis)).normalize();
+                        let extent = ((sprites::WIDTH - 1) as f64)
+                            .hypot((sprites::HEIGHT - 1) as f64 * atmosphere.height.sinh());
+                        frame.sprite_min_cos[frame.sprite_count as usize] =
+                            (radius / radius.hypot(extent)) as f32;
+                        frame.sprites[frame.sprite_count as usize] = AirSprite {
+                            axis: axis.as_vec3().extend(radius as f32).to_array(),
+                            up: up
+                                .as_vec3()
+                                .extend((layer * sprites::SLICES) as f32)
+                                .to_array(),
+                            tint: (source.color * ((1. - weight) * self.sprites.scales[layer]))
+                                .extend((1. / (radius.hypot(1.) + radius)) as f32)
+                                .to_array(),
+                        };
+                        frame.sprite_count += 1;
+                    }
+                }
+                if weight > 0. {
+                    frame.suns[frame.count as usize] = AirSun {
+                        plane: plane(&source.pose)?,
+                        scattering: (source.color * weight).extend(0.).to_array(),
+                    };
+                    frame.count += 1;
+                }
             }
         }
         Ok(frame)
@@ -200,6 +295,14 @@ impl AirBindings {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: self.fog.buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&self.sprites.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&self.sprites.sampler),
                 },
             ],
         }))

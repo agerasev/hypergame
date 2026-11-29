@@ -29,13 +29,15 @@ fn diffuse_cap(mu: f32, s: f32, c: f32) -> f32 {
 
 // k is an eye or object frame Klein point, rho its inverse hyperboloid W,
 // and normal the unit Lorentz normal toward the visible side in that frame.
-fn surface_light(material: SurfaceMaterial, planes: array<vec4<f32>, MAX_SUNS>,
+fn surface_light(weights: vec3<f32>, material: SurfaceMaterial, planes: array<vec4<f32>, MAX_SUNS>,
                  k: vec3<f32>, rho: f32, normal: vec4<f32>) -> vec3<f32> {
     var front_light = vec3<f32>(0.0);
     var back_light = vec3<f32>(0.0);
     let receives_ambient = any(material.ambient != vec3<f32>(0.0));
     var fill = lighting.night.rgb;
     for (var i = 0u; i < u32(lighting.night.w); i++) {
+        let weight = weights[i];
+        if weight <= 0.0 { continue; }
         let light = lighting.suns[i];
         let sun = planes[i];
         // For P=(k,1)/rho, the signed distance d satisfies sinh(d)=t/rho.
@@ -49,13 +51,13 @@ fn surface_light(material: SurfaceMaterial, planes: array<vec4<f32>, MAX_SUNS>,
             let front = diffuse_cap(mu,s,c);
             // The signed cosine integral over the whole disk is mu*s².
             let back = max(0.0, front - mu*s*s);
-            front_light += light.radiance.rgb * front;
-            back_light += light.radiance.rgb * back;
+            front_light += weight * light.radiance.rgb * front;
+            back_light += weight * light.radiance.rgb * back;
         }
         if receives_ambient {
             let peak = max(light.radiance.r, max(light.radiance.g, light.radiance.b));
             let daylight = min((peak*s*s)*light.radiance.w, 1.0);
-            fill += light.ambient.rgb * pow(daylight, light.ambient.w);
+            fill += weight * light.ambient.rgb * pow(daylight, light.ambient.w);
         }
     }
     return material.emission + material.ambient * fill

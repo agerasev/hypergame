@@ -62,7 +62,7 @@ impl FogVolumes {
         let mut volumes = Vec::new();
         for prepared in shells {
             let shell = prepared.shape();
-            if shell.fog.density == 0.0 {
+            if shell.fog.density == 0.0 || shell.interior_distance.is_none() {
                 continue;
             }
             // A future null vector gives the ideal direction and inverse chart
@@ -72,6 +72,9 @@ impl FogVolumes {
             let [_, x, y, z] = relative.apply_vector([1.0, 0.0, 0.0, 1.0]);
             let axis = DVec3::new(x, y, z);
             let scale = axis.length();
+            if !shell.interior_visible(scale.recip()) {
+                continue;
+            }
             let height = (1.0 / (scale * shell.facet_radius())) as f32;
             ensure!(
                 height.is_finite() && height > 0.0,

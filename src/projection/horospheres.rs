@@ -1,10 +1,16 @@
-//! Screen-space proxies for infinite faceted horospheres.
+//! Rasterized exteriors and two-sided analytic rendering of nearby horospheres.
+mod exterior;
 use anyhow::{Result, ensure};
+pub(super) use exterior::{ExteriorMeshes, config as exterior_config};
 use wgame::{
     gfx::{BakedScene, Scene},
     glam::{DMat3, DQuat, DVec3, Vec3, Vec4},
     shader::Attribute,
-    shapes::{material::MaterialBinding, prelude::ShapeFill, shader::ShaderConfig},
+    shapes::{
+        material::MaterialBinding,
+        prelude::{Shape, ShapeFill},
+        shader::ShaderConfig,
+    },
 };
 
 use super::{
@@ -32,13 +38,19 @@ struct HorosphereVaryings {
 pub(super) struct ShellUniform {
     planes: PlaneRecord,
     materials: [[[f32; 4]; 4]; 4],
-    grid: [f32; 4],  // center spacing, opening period, column and row phase
-    parts: [f32; 4], // face presence and edge band thresholds, each exterior then interior
+    grid: [f32; 4],    // center spacing, opening period, column and row phase
+    parts: [f32; 4],   // face presence and edge band thresholds, each exterior then interior
+    opening: [f32; 4], // distant opening radiance, enabled in w
 }
 
-pub(super) fn config(shared_source: &str, display: &str) -> ShaderConfig {
+pub(super) fn config(shared_source: &str, display: &str, exterior_only: bool) -> ShaderConfig {
+    let radiance = if exterior_only {
+        "exterior_radiance"
+    } else {
+        "medium_radiance"
+    };
     ShaderConfig::default()
-        .module_source(format!("{shared_source}\n{}", include_str!("horosphere.wgsl")))
+        .module_source(format!("{shared_source}\n{}", concat!(include_str!("shell.wgsl"), "\n", include_str!("horosphere.wgsl"))))
         .varying(HorosphereVaryings::bindings())
         .writes_fragment_depth(true)
         .vertex_source("
@@ -53,11 +65,14 @@ pub(super) fn config(shared_source: &str, display: &str) -> ShaderConfig {
         .fragment_color_source(format!("
             let eye_ray = normalize(input.eye_ray.xyz);
             let near = input.eye_ray.w / eye_ray.z;
-            let hit = trace_horosphere(input.chart_eye, normalize(input.chart_ray), near);
+            let hit = trace_horosphere(input.chart_eye, normalize(input.chart_ray), near, {exterior_only});
             if hit.travel <= 0.0 {{ discard; }}
             fragment_depth = 1.0 - near / hit.travel;
-            let lit = surface_light(shell.materials[hit.part], shell.planes, hit.klein, hit.rho, hit.normal);
-            let linear = medium_radiance(lit, eye_ray, hit.rho / (1.0 + hit.travel));
+            var lit = shell.opening.rgb;
+            if !{exterior_only} || hit.part != DISTANT_OPENING {{
+                lit = surface_light(air.surface_weights.xyz, shell.materials[hit.part], shell.planes, hit.klein, hit.rho, hit.normal);
+            }}
+            let linear = {radiance}(lit, eye_ray, hit.rho / (1.0 + hit.travel));
             color = vec4<f32>({display}, 1.0);
         "))
 }
@@ -81,7 +96,6 @@ impl Shader {
             if materials.iter().all(Option::is_none) {
                 continue;
             }
-            let exterior_only = materials[1].is_none() && materials[3].is_none();
             let opening_period = horosphere.faces.map_or(0, |f| f.opening_period);
             let relative = view.chain(&horosphere.pose)?;
             let [w, x, y, z] = relative.inverse()?.apply_vector([1.0, 0.0, 0.0, 0.0]);
@@ -92,7 +106,13 @@ impl Shader {
                 1.0 / (w - z)
             };
             // Above the highest facet the eye can see only interior surfaces.
-            if exterior_only && h > horosphere.facet_radius() {
+            let has_interior = materials[1].is_some() || materials[3].is_some();
+            let draw_interior = has_interior && horosphere.interior_visible(h);
+            let fill_openings =
+                has_interior && horosphere.interior_distance.is_some() && !draw_interior;
+            let draw_exterior = (materials[0].is_some() || materials[2].is_some() || fill_openings)
+                && h < horosphere.facet_radius();
+            if !draw_exterior && !draw_interior {
                 continue;
             }
             let u = x * h;
@@ -143,6 +163,9 @@ impl Shader {
             let edge_band = horosphere.edge_band();
             let uniform = ShellUniform {
                 planes: record,
+                opening: Vec3::from_array(prepared.interior_emission)
+                    .extend(f32::from(fill_openings))
+                    .to_array(),
                 materials: materials.map(|m| material_words(m.unwrap_or_default())),
                 grid: [
                     horosphere.spacing,
@@ -171,15 +194,19 @@ impl Shader {
                 "Horosphere facets, edges and Sun planes",
                 &uniform,
             );
-            let material = self
-                .horosphere
-                .material(vec![lights, air.clone()], instance)?;
-            scene.add(
-                &self
-                    .plane_quad
-                    .fill_color(Vec3::ONE)
-                    .with_material(&material),
-            );
+            let (geometry, shader) = if draw_interior {
+                (self.plane_quad.clone(), &self.two_sided)
+            } else {
+                match self
+                    .exterior_meshes
+                    .patch(self.plane_quad.library(), horosphere.spacing)?
+                {
+                    Some(mesh) => (mesh, &self.exterior),
+                    None => (self.plane_quad.clone(), &self.dense_exterior),
+                }
+            };
+            let material = shader.material(vec![lights, air.clone()], instance)?;
+            scene.add(&geometry.fill_color(Vec3::ONE).with_material(&material));
         }
         Ok(scene.bake())
     }

@@ -1,3 +1,6 @@
+#[cfg(not(debug_assertions))]
+mod performance;
+
 use crate::{
     config::{AmbientLight, SunAmbient},
     pose::Pose,
@@ -25,6 +28,7 @@ const NO_AMBIENT: AmbientLight = AmbientLight { night: [0.0; 3] };
 
 fn plane_light(pose: Pose, surface_radiance: [f32; 3], scattering_radiance: [f32; 3]) -> Sun {
     Sun {
+        detail: None,
         pose,
         surface_radiance,
         scattering_radiance,
@@ -1014,6 +1018,7 @@ fn atmosphere_matches_rayleigh_quadrature_to_surfaces_and_open_sky() -> Result<(
     let mut shell = crate::world::horosphere::Horosphere {
         spacing: 0.3,
         pose: Pose::identity().move_local([0., 0., -0.5], [0.; 3], 1.)?,
+        interior_distance: Some(2.0),
         fog: crate::config::HorosphereFog {
             density: density as f32,
             ..Default::default()
@@ -1064,6 +1069,136 @@ fn atmosphere_matches_rayleigh_quadrature_to_surfaces_and_open_sky() -> Result<(
             actual.abs_diff_eq(expected.as_vec3(), 0.005),
             "{actual} vs {expected}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a graphics adapter"]
+fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Result<()> {
+    use crate::{atmosphere::Atmosphere, world::SunDetail};
+    let library = headless_library()?;
+    let size = (65, 65);
+    let camera = Camera::new(
+        library.state(),
+        projection::camera_matrix(size, 0.15, 0.005),
+    );
+    let mut target = library
+        .texturing()
+        .render_texture(size, Default::default())?;
+    let noon = Pose::identity();
+    let height = 1.4;
+    let sun = plane_light(
+        noon.move_local([0., 0., height], [0.; 3], 1.)?,
+        [0.; 3],
+        [1., 0.2, 0.],
+    );
+    let air = Some(Atmosphere {
+        ground: noon,
+        height: 0.5,
+        background: [0.; 3],
+    });
+    let near = projection::shader(&library, &[sun], NO_AMBIENT, air)?;
+    let lod = projection::shader(
+        &library,
+        &[Sun {
+            detail: Some(SunDetail {
+                noon,
+                altitude: height,
+                range: [3.0, 5.0],
+            }),
+            ..sun
+        }],
+        NO_AMBIENT,
+        air,
+    )?;
+    let emit = noon.move_local([0., 0., 0.18], [0.; 3], 1.)?;
+    for distance in [2., 4., 6.] {
+        let base = noon.move_local([distance, 0., 0.06], [0.; 3], 1.)?;
+        let [_, x, _, z] = base.inverse()?.chain(&emit)?.apply_vector([1., 0., 0., 0.]);
+        let eye = base.move_local([0.; 3], [0., (-x).atan2(-z), 0.], 1.)?;
+        for depth in [None, Some(0.3), Some(distance)] {
+            let mut scene = Objects::default();
+            if let Some(d) = depth {
+                scene.planes.push(Object {
+                    shape: InfinitePlane,
+                    pose: eye.move_local([0., 0., -d], [0.; 3], 1.)?,
+                    material: Material::default(),
+                });
+            }
+            let mut sample = |shader| -> Result<f32> {
+                let img = snapshot(
+                    &mut target,
+                    &camera,
+                    &projection::prepare(&scene, eye, shader)?,
+                )?;
+                Ok(img.data()[32 * 65 + 32].r.to_f32())
+            };
+            let expected = sample(&near)?;
+            let actual = sample(&lod)?;
+            if depth.is_none() {
+                assert!(expected > 0.025 && actual > 0.025);
+            }
+            let tolerance = if distance <= 3. {
+                0.0
+            } else {
+                0.006 + expected * 0.10
+            };
+            assert!(
+                (expected - actual).abs() <= tolerance,
+                "distance {distance}, depth {depth:?}: {actual} vs {expected}"
+            );
+        }
+    }
+    // Surface illumination fades independently of the Sun's disk or atmosphere.
+    let direct = Sun {
+        ambient: SunAmbient {
+            color: [0.3; 3],
+            response_factor: 10_000.0,
+            response_exponent: 1.0,
+        },
+        ..plane_light(sun.pose, [1.; 3], [0.; 3])
+    };
+    let full = projection::shader(&library, &[direct], NO_AMBIENT, None)?;
+    let gated = projection::shader(
+        &library,
+        &[Sun {
+            detail: Some(SunDetail {
+                noon,
+                altitude: height,
+                range: [1., 3.],
+            }),
+            ..direct
+        }],
+        NO_AMBIENT,
+        None,
+    )?;
+    for (distance, weight) in [(0., 1.), (2., 0.5), (4., 0.)] {
+        let eye = noon.move_local([distance, 0., 0.06], [0.; 3], 1.)?;
+        let scene = Objects {
+            planes: vec![Object {
+                shape: InfinitePlane,
+                pose: eye.move_local([0., 0., -0.03], [0.; 3], 1.)?,
+                material: Material {
+                    ambient: [1.; 3],
+                    reflection: [0.5; 3],
+                    transmission: [0.5; 3],
+                    ..Material::default()
+                },
+            }],
+            ..Objects::default()
+        };
+        let mut sample = |shader| -> Result<f32> {
+            let image = snapshot(
+                &mut target,
+                &camera,
+                &projection::prepare(&scene, eye, shader)?,
+            )?;
+            Ok(image.data()[32 * 65 + 32].r.to_f32())
+        };
+        let exact = sample(&full)?;
+        assert!(exact > 0.);
+        assert!((sample(&gated)? - weight * exact).abs() < 0.004);
     }
     Ok(())
 }

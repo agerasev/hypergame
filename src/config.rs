@@ -67,6 +67,7 @@ pub(crate) struct GroundGrid {
 pub(crate) struct Sun {
     pub ground_offset: [f64; 2],
     pub night_radius: f64,
+    pub detail_range: Option<[f64; 2]>,
     pub distance: f64,
     pub disk_radiance: [f32; 3],
     pub surface_radiance: [f32; 3],
@@ -87,6 +88,12 @@ impl Sun {
             self.distance.cosh() > 1.0 && self.distance > 0.0 && (origin_w as f32).is_finite(),
             "distance must be positive and the ground_offset and distance must be representable"
         );
+        if let Some([start, end]) = self.detail_range {
+            ensure!(
+                start >= 0.0 && end.is_finite() && start < end,
+                "detail_range must contain increasing finite nonnegative distances"
+            );
+        }
         validate_rgb(self.disk_radiance).context("disk_radiance")?;
         validate_rgb(self.surface_radiance).context("surface_radiance")?;
         validate_rgb(self.scattering_radiance).context("scattering_radiance")?;
@@ -107,6 +114,8 @@ pub(crate) struct Horosphere {
     #[serde(default)]
     pub rotation: [f64; 3],
     pub edge_length: f64,
+    /// Maximum approach distance for interior surfaces and fog, in curvature radii.
+    pub interior_distance: Option<f64>,
     pub fog: Option<HorosphereFog>,
     pub faces: Option<Faces>,
     pub edges: Option<Edges>,

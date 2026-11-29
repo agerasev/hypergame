@@ -11,6 +11,7 @@ pub(crate) struct Horosphere {
     pub pose: Pose,
     /// Center-to-center spacing in the h=1 chart.
     pub spacing: f32,
+    pub interior_distance: Option<f64>,
     pub fog: config::HorosphereFog,
     pub faces: Option<Faces>,
     pub edges: Option<Edges>,
@@ -45,6 +46,12 @@ impl config::Horosphere {
         // For a regular chart hexagon that chord is also its circumradius.
         let chord = 2.0 * (0.5 * self.edge_length).sinh();
         let spacing = (3.0_f64.sqrt() * chord) as f32;
+        if let Some(distance) = self.interior_distance {
+            ensure!(
+                distance.is_finite() && distance >= 0.0,
+                "interior_distance must be finite and nonnegative"
+            );
+        }
         let fog = self.fog.unwrap_or_default();
         for (field, value) in [
             ("density", fog.density),
@@ -88,6 +95,7 @@ impl config::Horosphere {
         Ok(Horosphere {
             pose,
             spacing,
+            interior_distance: self.interior_distance,
             fog,
             faces: self.faces,
             edges: self.edges,
@@ -101,6 +109,10 @@ impl Horosphere {
             shape: self,
             interior_emission: self.interior_emission(),
         }
+    }
+    pub(crate) fn interior_visible(self, chart_height: f64) -> bool {
+        self.interior_distance
+            .is_some_and(|d| chart_height >= (-d).exp())
     }
 
     pub(crate) fn facet_radius(self) -> f64 {

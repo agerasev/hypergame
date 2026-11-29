@@ -62,7 +62,28 @@ pub struct Objects {
 pub(crate) const MAX_SUNS: usize = 3;
 
 #[derive(Clone, Copy)]
+pub(crate) struct SunDetail {
+    pub noon: Pose,
+    pub altitude: f64,
+    pub range: [f64; 2],
+}
+
+impl SunDetail {
+    pub(crate) fn near_weight(self, view: Pose) -> Result<f32> {
+        let [_, x, y, z] = view
+            .chain(&self.noon)?
+            .inverse()?
+            .apply_vector([1., 0., 0., 0.]);
+        let distance = (x.hypot(y) / z.hypot(1.)).asinh();
+        let [start, end] = self.range;
+        let t = ((distance - start) / (end - start)).clamp(0., 1.);
+        Ok((1. - t * t * (3. - 2. * t)) as f32)
+    }
+}
+
+#[derive(Clone, Copy)]
 pub struct Sun {
+    pub(crate) detail: Option<SunDetail>,
     pub pose: Pose,
     pub surface_radiance: [f32; 3],
     pub scattering_radiance: [f32; 3],
@@ -250,17 +271,19 @@ pub fn world(
         let noon = Hyperboloid3::shift_x(source.ground_offset[0])
             .chain(Hyperboloid3::shift_y(source.ground_offset[1]));
         let pose = Pose::from_isometry(noon.chain(Hyperboloid3::shift_z(source.distance)))?;
-        biomes.push((
-            Pose::from_isometry(noon)?,
-            source.night_radius,
-            source.vegetation,
-        ));
+        let noon = Pose::from_isometry(noon)?;
+        biomes.push((noon, source.night_radius, source.vegetation));
         planes.push(Object {
             shape: InfinitePlane,
             pose,
             material: Material::emissive(source.disk_radiance),
         });
         suns.push(Sun {
+            detail: source.detail_range.map(|range| SunDetail {
+                noon,
+                altitude: source.distance,
+                range,
+            }),
             pose,
             surface_radiance: source.surface_radiance,
             scattering_radiance: source.scattering_radiance,

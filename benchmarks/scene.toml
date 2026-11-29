@@ -1,0 +1,238 @@
+#:tombi toml-version = "v1.1.0"
+
+# All colors are linear RGB. Lengths use the curvature radius R, time uses seconds.
+# Fermi coordinates [x, y] on Earth follow +X, then its +Y perpendicular. +Z is up.
+[earth]
+material.ambient = [0.23, 0.48, 0.1]
+material.reflection = [0.23, 0.48, 0.1]
+
+[earth.grid]
+view_radius = 1.5  # Intrinsic radius around the observer, in curvature radii.
+# Maximum candidate sites in the loaded patch, counting all three plant species
+# and stars. Each loaded pentagon counts for at least one site.
+max_patch_sites = 1_048_576
+
+# Each Sun has its own noon point and independent disk, surface and air radiances.
+# Ambient color is the added daytime fill above the shared night level.
+[[suns]]
+detail_range = [4.0, 6.0]
+# Warm Sun at the world origin.
+ground_offset = [0.0, 0.0]
+distance = 3.0
+disk_radiance = [100.0, 100.0, 60.0]
+surface_radiance = [100.0, 100.0, 60.0]
+scattering_radiance = [40.0, 80.0, 192.0]
+ambient = {
+  color = [0.19, 0.285, 0.38],
+  response_factor = 1.0,
+  response_exponent = 1.0,
+}
+# Ground distance from noon inside which this Sun excludes the night population.
+night_radius = 2.0
+
+[suns.vegetation]
+# Density is plants per R². Size is a uniform range of species mesh scales.
+# Density and size share the peak radius and half-width, measured in curvature radii.
+deciduous = {
+  peak_density = 50.0,
+  peak_radius = 0.0,
+  half_width = 1.0,
+  peak_size = [0.75, 1.0],
+}
+pine = {
+  peak_density = 80.0,
+  peak_radius = 1.5,
+  half_width = 0.5,
+  peak_size = [0.4, 1.0],
+}
+grass = {
+  peak_density = 50.0,
+  peak_radius = 0.0,
+  half_width = 4.47,
+  peak_size = [0.65, 1.0],
+}
+
+[[suns]]
+detail_range = [4.0, 6.0]
+# A broad red Sun.
+ground_offset = [-8, 0]
+distance = 1.6
+disk_radiance = [12.0, 0.8, 0.4]
+surface_radiance = [12.0, 6.0, 2.0]
+scattering_radiance = [60.0, 4.0, 0.2]
+ambient = {
+  color = [0.095, 0.026, 0.02],
+  response_factor = 0.8,
+  response_exponent = 1.0,
+}
+night_radius = 3.0
+
+[suns.vegetation]
+grass = {
+  peak_density = 25.72,
+  peak_radius = 0.0,
+  half_width = 1.56,
+  peak_size = [0.8, 1],
+}
+
+[[suns]]
+detail_range = [4.0, 6.0]
+# A small high-radiance blue Sun.
+ground_offset = [-3, 8]
+night_radius = 4.0
+distance = 3.2
+disk_radiance = [120.0, 240.0, 360.0]
+surface_radiance = [600.0, 800.0, 1000.0]
+scattering_radiance = [40.0, 200.0, 1000.0]
+ambient = {
+  color = [0.018, 0.042, 0.12],
+  response_factor = 2.0,
+  response_exponent = 1.0,
+}
+
+[suns.vegetation]
+grass = {
+  peak_density = 80.0,
+  peak_radius = 1.6,
+  half_width = 0.8,
+  peak_size = [0.6, 1.0],
+}
+pine = {
+  peak_density = 80.0,
+  peak_radius = 2.4,
+  half_width = 0.8,
+  peak_size = [0.6, 1.0],
+}
+
+# Rotation is [X, Y, Z] in degrees about successive local axes.
+# Edge length and band width are geodesic distances in curvature radii.
+# Fog density is the interior extinction coefficient per curvature radius. Zero disables it.
+# Sky Moon, with a closed reflective surface.
+[[horospheres]]
+ground_offset = [1.2, -2.0]
+distance = 2.0
+rotation = [0, 0, 0]
+edge_length = 0.2
+
+[horospheres.faces]
+exterior.reflection = [400, 400, 400]
+
+# A half-buried vault. Periodic missing hexagons meet the ground at its rim.
+[[horospheres]]
+ground_offset = [-3.001, 10]
+distance = -0.4
+rotation = [0, 0, 0]
+edge_length = 0.4
+interior_distance = 2.0
+
+[horospheres.fog]
+density = 0.6
+
+[horospheres.faces]
+opening_period = 2
+exterior.ambient = [0.646, 0.578, 0.476]
+exterior.reflection = [0.646, 0.578, 0.476]
+interior.ambient = [0.48, 0.35, 0.23]
+interior.reflection = [0.48, 0.35, 0.23]
+
+[horospheres.edges]
+width = 0.04
+exterior.ambient = [0.646, 0.578, 0.476]
+exterior.reflection = [0.646, 0.578, 0.476]
+interior.ambient = [0, 0, 0]
+interior.emission = [0.12, 0.6, 0.85]
+
+# An open hall extending along the ground toward the horizon.
+[[horospheres]]
+ground_offset = [-1, -4]
+distance = 0.0
+rotation = [0, 90, -90]
+edge_length = 0.4
+interior_distance = 2.0
+
+[horospheres.fog]
+density = 0.6
+
+[horospheres.faces]
+opening_period = 3
+exterior.ambient = [0.4845, 0.595, 0.6545]
+exterior.reflection = [0.4845, 0.595, 0.6545]
+interior.ambient = [0.32, 0.45, 0.55]
+interior.reflection = [0.32, 0.45, 0.55]
+
+[horospheres.edges]
+width = 0.04
+interior.emission = [0.85, 0.38, 0.12]
+
+[ambient]
+night = [0.1, 0.15, 0.2]
+
+[atmosphere]
+height = 0.45
+background = [0.0, 0.0, 0.0]  # Sky radiance beyond the atmosphere.
+
+[stars]
+# Mean number of stars per R² of Earth, sampled uniformly within each pentagon.
+density = 3.3391908820476757
+seed = 0x33cd831e60109289
+gap = [6, 8]  # Perpendicular distance from Earth to a star plane, in R.
+# Each star samples a uniform mix of these two linear RGB radiances.
+colors.start = [100.0, 80.0, 40.0]
+colors.end = [40.0, 80.0, 100.0]
+
+[observer]
+# Fermi ground coordinates [x, y] in curvature radii, as shown in the window title.
+spawn_ground = [0.0, -1.3]
+yaw_degrees = 0.0
+pitch_degrees = 8.021409
+pitch_limit_degrees = 89.0
+height = 0.01875
+walk_speed = 0.5  # curvature radii per second
+jump_height = 0.1  # maximum rise from standing height
+gravity = 0.1125  # curvature radii per second squared
+
+[view]
+window_size = [960, 540]
+fov_degrees = 71.507774508873496
+min_fov_degrees = 9.147843
+max_fov_degrees = 151.927513
+near_distance = 0.005  # curvature radii along the optical axis
+look_sensitivity = 2.0  # radians per viewport width or height of motion
+zoom_sensitivity = 0.002  # multiplier in exp(-scroll * sensitivity)
+max_frame_seconds = 0.1  # maximum time advanced in one interactive frame
+
+[vegetation]
+seed = 0
+
+# Each Sun lists the species it supports. These values set the shared night
+# baseline, mesh dimensions, vertex colors and materials for each species.
+[vegetation.deciduous]
+height = 0.0625
+bark = [0.29, 0.14, 0.055]
+foliage = [0.28, 0.51, 0.10]
+material.ambient = [1, 1, 1]
+material.reflection = [1, 1, 1]
+ecology = { night_density = 0.0, night_size = [0.2275, 0.35] }
+
+[vegetation.pine]
+height = 0.055
+bark = [0.29, 0.14, 0.055]
+foliage.lower = [0.07, 0.32, 0.14]
+foliage.middle = [0.095, 0.39, 0.15]
+foliage.upper = [0.15, 0.47, 0.18]
+material.ambient = [1, 1, 1]
+material.reflection = [1, 1, 1]
+ecology = { night_density = 1.0, night_size = [0.2, 0.5] }
+
+[vegetation.grass]
+blades = 9
+blade_height = [0.004, 0.0085]
+blade_width = 0.00225
+spread_radius = 0.00925
+colors.root = [0.18, 0.39, 0.06]
+colors.middle = [0.28, 0.53, 0.09]
+colors.tip = [0.35, 0.61, 0.13]
+material.ambient = [1, 1, 1]
+material.reflection = [0.78, 0.78, 0.78]
+material.transmission = [0.22, 0.22, 0.22]
+ecology = { night_density = 1.0, night_size = [0.1625, 0.25] }

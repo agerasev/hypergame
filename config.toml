@@ -15,6 +15,7 @@ max_patch_sites = 1_048_576
 # Each Sun has its own noon point and independent disk, surface and air radiances.
 # Ambient color is the added daytime fill above the shared night level.
 [[suns]]
+detail_range = [4.0, 6.0]
 # Warm Sun at the world origin.
 ground_offset = [0.0, 0.0]
 distance = 3.0
@@ -52,6 +53,7 @@ grass = {
 }
 
 [[suns]]
+detail_range = [4.0, 6.0]
 # A broad red Sun.
 ground_offset = [-4, 1]
 distance = 1.6
@@ -74,6 +76,7 @@ grass = {
 }
 
 [[suns]]
+detail_range = [4.0, 6.0]
 # A small high-radiance blue Sun.
 ground_offset = [6, 2]
 night_radius = 4.0
@@ -120,6 +123,7 @@ ground_offset = [6, 4]
 distance = -0.4
 rotation = [0, 0, 0]
 edge_length = 0.4
+interior_distance = 4.0
 
 [horospheres.fog]
 density = 0.6
@@ -146,6 +150,7 @@ ground_offset = [-1, -4]
 distance = 0.0
 rotation = [0, 90, -90]
 edge_length = 0.4
+interior_distance = 4.0
 
 [horospheres.fog]
 density = 0.6

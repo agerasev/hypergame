@@ -161,7 +161,7 @@ fn regular_shell_faces_share_edges_across_the_visible_disk() -> Result<()> {
 
 #[test]
 #[ignore = "requires a graphics adapter"]
-fn sky_shell_matches_independently_rasterized_facets() -> Result<()> {
+fn exterior_mesh_and_two_sided_shader_match_independently_rasterized_facets() -> Result<()> {
     let library = headless_library()?;
     let grid = HexGrid::new(0.5)?;
     let vertices: Vec<_> = (0..grid.stride() * (grid.rows + 1))
@@ -181,7 +181,8 @@ fn sky_shell_matches_independently_rasterized_facets() -> Result<()> {
         emission: [0.035; 3],
         ..Material::default()
     };
-    let horosphere = Horosphere {
+    let mut horosphere = Horosphere {
+        interior_distance: Some(2.0),
         fog: Default::default(),
         spacing: grid.width as f32,
         pose,
@@ -200,11 +201,8 @@ fn sky_shell_matches_independently_rasterized_facets() -> Result<()> {
         }],
         ..Objects::default()
     };
-    let analytic = Objects {
-        horospheres: vec![horosphere.prepare()],
-        ..Objects::default()
-    };
     let sun = Sun {
+        detail: None,
         pose: pose.move_local([0.2, 0.3, -0.7], [0.5, 0.4, 0.0], 1.0)?,
         surface_radiance: [0.8, 0.5, 0.2],
         scattering_radiance: [0.0; 3],
@@ -227,21 +225,29 @@ fn sky_shell_matches_independently_rasterized_facets() -> Result<()> {
             &camera,
             &projection::prepare(&reference, eye, &shader)?,
         )?;
-        let b = snapshot(
-            &mut target,
-            &camera,
-            &projection::prepare(&analytic, eye, &shader)?,
-        )?;
-        let mut differing = 0;
-        let mut visible = 0;
-        for (old, new) in a.data().iter().zip(b.data()) {
-            visible += usize::from(old.r.to_f32() > 0.02);
-            if (old.r.to_f32() - new.r.to_f32()).abs() > 0.012 {
-                differing += 1;
-            }
+        assert!(a.data().iter().filter(|p| p.r.to_f32() > 0.02).count() > 400);
+        for interior in [None, Some(Material::emissive([1.; 3]))] {
+            horosphere.faces.as_mut().unwrap().interior = interior;
+            let shell_scene = Objects {
+                horospheres: vec![horosphere.prepare()],
+                ..Objects::default()
+            };
+            let b = snapshot(
+                &mut target,
+                &camera,
+                &projection::prepare(&shell_scene, eye, &shader)?,
+            )?;
+            let differing = a
+                .data()
+                .iter()
+                .zip(b.data())
+                .filter(|(old, new)| (old.r.to_f32() - new.r.to_f32()).abs() > 0.012)
+                .count();
+            assert!(
+                differing <= 4,
+                "{differing} mismatched pixels at yaw {yaw}, interior {interior:?}"
+            );
         }
-        assert!(visible > 400);
-        assert!(differing <= 4, "{differing} mismatched pixels at yaw {yaw}");
     }
     Ok(())
 }
@@ -274,6 +280,7 @@ fn shell_openings_depth_sidedness_and_ambient_are_independent() -> Result<()> {
         ..Material::default()
     };
     let shell = |period, material| Horosphere {
+        interior_distance: Some(2.0),
         fog: Default::default(),
         spacing: 1.0,
         pose: ground,
@@ -349,6 +356,16 @@ fn shell_openings_depth_sidedness_and_ambient_are_independent() -> Result<()> {
         above(h, (-h).atan2(-c))
     };
     let eye = aim(outside_h, 2.0)?;
+    let mut gated = shell(3, red);
+    for (range, expected_red) in [(None, 0.), (Some(0.2), 8. / 9.), (Some(0.5), 1.)] {
+        gated.interior_distance = range;
+        let p = center(gated, eye, None)?;
+        assert!((p.r.to_f32() - expected_red).abs() < 0.006);
+        assert_eq!((p.g.to_f32(), p.b.to_f32()), (0., 0.));
+    }
+    gated.interior_distance = None;
+    assert_eq!(center(gated, outside, None)?, color::BLACK.to_rgba_f16());
+    assert_eq!(center(gated, inside, None)?, color::BLACK.to_rgba_f16());
     let far = (1.0 + (4.0 + (facet_h - outside_h).powi(2)) / (2.0 * outside_h * facet_h)).acosh();
     assert_eq!(
         center(shell(3, red), eye, Some(far - 0.02))?,
@@ -374,6 +391,7 @@ fn shell_openings_depth_sidedness_and_ambient_are_independent() -> Result<()> {
     let green = Material::emissive([0.0, 1.0, 0.0]);
     let yellow = Material::emissive([1.0, 1.0, 0.0]);
     let mut parts = Horosphere {
+        interior_distance: Some(2.0),
         fog: Default::default(),
         spacing: 1.0,
         pose: ground,
@@ -435,6 +453,7 @@ fn interior_fog_obeys_beer_lambert_through_openings_without_suns() -> Result<()>
     let mut hall = Horosphere {
         pose: Pose::identity(),
         spacing: 1.0,
+        interior_distance: Some(2.0),
         fog: crate::config::HorosphereFog {
             density: 0.6,
             ..Default::default()
@@ -513,6 +532,11 @@ fn interior_fog_obeys_beer_lambert_through_openings_without_suns() -> Result<()>
         hall.edges.as_mut().unwrap().width = width;
         let rim = rim_fraction(width);
         let mean = Vec3::new(0.75 * (1. - rim), rim, 0.);
+        // Beyond the detail cutoff, the doorway has the same radiance as the
+        // optically thick hall. It still lies behind foreground geometry.
+        let distant = eye((-2.5_f64).exp(), PI)?;
+        compare(render(vec![hall], distant, Some(4.), 0.8)?, mean);
+        compare(render(vec![hall], distant, Some(1.), 0.8)?, Vec3::Z);
         for shift in [0., 0.012, -0.008] {
             let moved = inside.move_local([shift, 0., 0.], [0., shift, 0.], 1.)?;
             compare(render(vec![hall], moved, None, 0.8)?, mean);
@@ -522,6 +546,18 @@ fn interior_fog_obeys_beer_lambert_through_openings_without_suns() -> Result<()>
     // The one at d=1.5 receives exactly one curvature radius of attenuation.
     hall.edges = None;
     let mean = 0.75 * Vec3::X;
+    // The fine-lattice analytic fallback also fills a distant shell whose
+    // only authored surface is inside, even with volumetric fog turned off.
+    let mut fine = hall;
+    fine.spacing = 0.01;
+    fine.fog.density = 0.;
+    fine.faces.as_mut().unwrap().exterior = None;
+    let distant = eye((-2.5_f64).exp(), PI)?;
+    compare(render(vec![fine], distant, Some(4.), 0.8)?, mean);
+    fine.faces.as_mut().unwrap().interior = Some(Material::default());
+    compare(render(vec![fine], distant, Some(4.), 0.8)?, Vec3::ZERO);
+    fine.interior_distance = None;
+    compare(render(vec![fine], distant, Some(4.), 0.8)?, Vec3::Z);
     let outside = eye(boundary * (-0.5_f64).exp(), PI)?;
     compare(render(vec![hall], outside, Some(0.25), 1.)?, Vec3::Z);
     for density in [0., 0.15, 0.6, 1.5] {
