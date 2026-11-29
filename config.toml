@@ -180,6 +180,8 @@ jump_height = 0.00478515625  # maximum rise from standing height
 gravity = 0.1125  # curvature radii per second squared
 
 [view]
+show_minimap = true
+minimap_scale = 1.0  # Multiplier for the mini-map diameter.
 window_size = [1920, 1080]
 fov_degrees = 66.849622
 min_fov_degrees = 9.147843

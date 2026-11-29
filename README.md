@@ -18,6 +18,20 @@ the mouse. The horizon stays level as you turn and look up or down. Press
 Space to jump and scroll to change the field of view. Press R to reload the
 config or Escape to close.
 
+The upper-right mini-map shows Earth in the Poincaré disk with the same ground
+material, sunlight and night fill as the main view. The arrow marks your feet
+and points along your heading. Turning rotates the map, while looking up or
+jumping keeps it level. Solid dots mark the Suns’ noon points. Each dot uses
+the Sun’s disk color scaled so its brightest channel reaches full intensity.
+Hollow hexagons mark the horospheres’ configured ground locations. Sun dots
+are slightly wider and draw over the hexagons where they overlap. The disk
+covers the entire plane. Distant icons move just far enough inward to stay visible.
+
+Under `[view]`, set `show_minimap = false` to hide the map, or change
+`minimap_scale` to resize it. The default is `1.0`. A value of `1.5` makes
+the diameter 50% larger, up to the window’s shorter side. Press **R** to
+apply either setting.
+
 The window title shows FPS, position (`pos`) and viewing direction (`dir`).
 Both triples use `(x, y, z)` order. In `pos`, `x` and `y` are the Fermi ground
 coordinates used by `spawn_ground`, and `z` is eye height above Earth, including

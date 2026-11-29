@@ -22,6 +22,7 @@ use crate::{
 };
 
 mod horospheres;
+pub(crate) mod minimap;
 mod surfaces;
 mod tiles;
 use surfaces::{SURFACES_PER_BATCH, SurfaceLights, instance_capacity};
@@ -91,11 +92,7 @@ pub(crate) fn shader(
     let state = library.state();
     let device = state.device();
     let light = SurfaceLights::new(device, suns, ambient)?;
-    let display = if state.format().is_srgb() {
-        "linear"
-    } else {
-        "encode_srgb(linear)"
-    };
+    let display = display_rgb(state.format());
     let surface_vertex = |eye_point: &str| {
         format!(
             "
@@ -178,6 +175,14 @@ pub(crate) fn shader(
         plane_quad: plane_quad(library)?,
         light,
     })
+}
+
+fn display_rgb(format: wgpu::TextureFormat) -> &'static str {
+    if format.is_srgb() {
+        "linear"
+    } else {
+        "encode_srgb(linear)"
+    }
 }
 
 fn plane_quad(library: &Library) -> Result<Polygon> {

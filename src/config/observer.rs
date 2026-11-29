@@ -74,6 +74,10 @@ impl Observer {
 #[serde(deny_unknown_fields)]
 pub(crate) struct View {
     pub window_size: [u32; 2],
+    #[serde(default = "default_show_minimap")]
+    pub show_minimap: bool,
+    #[serde(default = "default_minimap_scale")]
+    pub minimap_scale: f64,
     pub fov_degrees: f64,
     pub min_fov_degrees: f64,
     pub max_fov_degrees: f64,
@@ -83,11 +87,23 @@ pub(crate) struct View {
     pub max_frame_seconds: f64,
 }
 
+fn default_show_minimap() -> bool {
+    true
+}
+
+fn default_minimap_scale() -> f64 {
+    1.0
+}
+
 impl View {
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.window_size.into_iter().all(|size| size > 0),
             "view.window_size must have positive dimensions"
+        );
+        ensure!(
+            self.minimap_scale.is_finite() && self.minimap_scale > 0.0,
+            "view.minimap_scale must be finite and positive"
         );
         ensure!(
             self.min_fov_degrees > 0.0

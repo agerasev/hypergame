@@ -232,7 +232,7 @@ mod tests {
     const WORLD: &str = include_str!("../config.toml");
 
     #[test]
-    fn shared_world_settings_require_all_fields_except_material_terms() -> Result<()> {
+    fn shared_world_settings_enforce_required_fields() -> Result<()> {
         Config::parse(WORLD)?;
         let table: toml::Table = toml::from_str(WORLD)?;
         fn check_fields(
@@ -247,7 +247,9 @@ mod tests {
                     parent = parent[component].as_table_mut().unwrap();
                 }
                 parent.remove(key);
-                let optional = path.last().is_some_and(|table| table == "material");
+                let optional = path.last().is_some_and(|table| table == "material")
+                    || (path.as_slice() == ["view"]
+                        && matches!(key.as_str(), "show_minimap" | "minimap_scale"));
                 path.push(key.clone());
                 assert_eq!(
                     Config::parse(&toml::to_string(&incomplete)?).is_ok(),
@@ -263,6 +265,26 @@ mod tests {
             Ok(())
         }
         check_fields(&table, &table, &mut Vec::new())
+    }
+
+    #[test]
+    fn minimap_settings_default_and_reject_invalid_scales() -> Result<()> {
+        let mut table: toml::Table = toml::from_str(WORLD)?;
+        let view = table["view"].as_table_mut().unwrap();
+        view.remove("show_minimap");
+        view.remove("minimap_scale");
+        let defaults = Config::parse(&toml::to_string(&table)?)?.view;
+        assert!(defaults.show_minimap);
+        assert_eq!(defaults.minimap_scale, 1.0);
+        for scale in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            table["view"]
+                .as_table_mut()
+                .unwrap()
+                .insert("minimap_scale".into(), scale.into());
+            let error = Config::parse(&toml::to_string(&table)?).unwrap_err();
+            assert!(format!("{error:#}").contains("minimap_scale"));
+        }
+        Ok(())
     }
 
     #[test]

@@ -454,6 +454,156 @@ fn configured_sun_disk_and_reflected_sunlight_have_independent_colors() -> Resul
 
 #[test]
 #[ignore = "requires a graphics adapter"]
+fn minimap_matches_ground_light_and_keeps_landmarks_on_their_bearings() -> Result<()> {
+    use crate::{Walker, config::Config, projection::minimap};
+
+    let library = headless_library()?;
+    let mut config = Config::load(std::path::Path::new("config.toml"))?;
+    config.observer.spawn_ground = [1.5, 0.0];
+    config.observer.yaw_degrees = 0.0;
+    config.suns.truncate(1);
+    config.suns[0].ground_offset = [1.5, 3.0_f64.ln()]; // disk radius 1/2, ahead
+    config.suns[0].disk_radiance = [12.0, 0.4, 0.125];
+    let sun_color = Vec3::new(1.0, 0.4 / 12.0, 0.125 / 12.0);
+    let mut dim_sun = config.suns[0].clone();
+    dim_sun.ground_offset = [-10.5, 0.0];
+    dim_sun.disk_radiance = [0.25, 0.0625, 0.0];
+    config.suns.push(dim_sun);
+    // The red channel stays full when an outline-free red Sun blends into this ground.
+    config.earth.material.emission = [1.0, 0.25, 0.0];
+    config.horospheres.truncate(1);
+    config.horospheres[0].ground_offset = [13.5, 0.0]; // near the ideal boundary, right
+    let mut overlapping_shell = config.horospheres[0].clone();
+    overlapping_shell.ground_offset = config.suns[0].ground_offset;
+    config.horospheres.push(overlapping_shell);
+    let mut walker = Walker::new(config.observer)?;
+    let patch = world::Patch::new(&config.earth.grid, config.max_sites_per_tile())?;
+    let world = world::world(&library, &config, patch, [])?;
+    let shader = projection::shader(&library, &world.suns, world.ambient, None)?;
+    let map = minimap::Minimap::new(&library, &config)?;
+
+    // An odd 129-pixel map places the observer exactly at pixel (631,72).
+    let size = (704, 516);
+    let mut target = library
+        .texturing()
+        .render_texture(size, Default::default())?;
+    let camera = Camera::new(library.state(), projection::camera_matrix(size, 1.0, 0.005));
+    let render_map =
+        |target: &mut RenderTexture, walker: &Walker, scale| -> Result<Image<Rgba<f16>>> {
+            target.clear(color::BLACK);
+            minimap::draw(
+                target,
+                &camera,
+                &map.prepare(walker.ground_pose(), &shader)?,
+                scale,
+            )?;
+            target.submit();
+            Ok(block_on(target.readback())?)
+        };
+    let frame = render_map(&mut target, &walker, 1.0)?;
+    let pixel = |image: &Image<Rgba<f16>>, dx: i32, dy: i32| {
+        let p = image.data()[(72 + dy) as usize * 704 + (631 + dx) as usize];
+        Vec3::new(p.r.to_f32(), p.g.to_f32(), p.b.to_f32())
+    };
+    // Probe the Sun's center and the overlapping hexagon's stroke.
+    for (dx, dy) in [(0, -32), (0, -30), (3, -32)] {
+        assert!(
+            pixel(&frame, dx, dy).abs_diff_eq(sun_color, 0.01),
+            "Sun at ({dx},{dy})"
+        );
+    }
+    assert!(
+        pixel(&frame, 5, -32).y >= 0.24,
+        "ground just outside the Sun"
+    );
+    // The distant, dim Sun also reaches full red. Its edge blends directly into the ground.
+    assert!(pixel(&frame, -59, 0).abs_diff_eq(Vec3::new(1.0, 0.25, 0.0), 0.01));
+    for dx in -59..=-52 {
+        assert!(pixel(&frame, dx, 0).x >= 0.99, "dark outline at x={dx}");
+    }
+    assert!(pixel(&frame, 0, 0).min_element() > 0.9);
+    assert!(
+        pixel(&frame, 60, -2).min_element() > 0.65,
+        "distant hexagon"
+    );
+    assert_eq!(pixel(&frame, 63, -63), Vec3::ZERO, "corner outside disk");
+    let smaller = render_map(&mut target, &walker, 0.5)?;
+    assert_eq!(
+        pixel(&smaller, 0, 0),
+        Vec3::ZERO,
+        "old center outside smaller disk"
+    );
+    assert!(
+        pixel(&smaller, 36, -52).abs_diff_eq(sun_color, 0.01),
+        "Sun halfway from the smaller map's center to its top"
+    );
+
+    // Look straight down at the ground points sampled by two map pixels.
+    let earth = Objects {
+        planes: vec![Object {
+            shape: InfinitePlane,
+            pose: Pose::identity(),
+            material: config.earth.material,
+        }],
+        ..Objects::default()
+    };
+    let mut probe = library
+        .texturing()
+        .render_texture((33, 33), Default::default())?;
+    let probe_camera = Camera::new(
+        library.state(),
+        projection::camera_matrix((33, 33), 1.0, 0.005),
+    );
+    for (dx, dy) in [(-10, -22), (19, 40)] {
+        let (u, v) = (f64::from(dx) / 64.5, -f64::from(dy) / 64.5);
+        let scale = 2.0 / (1.0 - u * u - v * v);
+        let y = (scale * v).asinh();
+        let x = (scale * u / y.cosh()).asinh();
+        let foot = walker
+            .ground_pose()
+            .move_local([x, y, 0.0], [0.0; 3], 1.0)?;
+        let eye = eye_at(foot, 0.1, -FRAC_PI_2)?;
+        let main = snapshot(
+            &mut probe,
+            &probe_camera,
+            &projection::prepare(&earth, eye, &shader)?,
+        )?;
+        let p = main.data()[16 * 33 + 16];
+        let expected = Vec3::new(p.r.to_f32(), p.g.to_f32(), p.b.to_f32());
+        assert!(
+            pixel(&frame, dx, dy).abs_diff_eq(expected, 0.007),
+            "ground at ({dx},{dy})"
+        );
+    }
+
+    walker.step(0.0, 0.0, 0.0, 0.8, true, 0.1)?;
+    assert_eq!(render_map(&mut target, &walker, 1.0)?.data(), frame.data());
+    walker.step(0.0, 0.0, FRAC_PI_2, 0.0, false, 0.0)?;
+    let turned = render_map(&mut target, &walker, 1.0)?;
+    assert!(pixel(&turned, 32, 0).abs_diff_eq(sun_color, 0.01));
+    assert!(pixel(&turned, 0, 0).min_element() > 0.9);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a graphics adapter"]
+fn reload_applies_minimap_visibility_and_scale() -> Result<()> {
+    let library = headless_library()?;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config.toml");
+    let (mut config, patch) = crate::load_config(&path)?;
+    let saved = config.view;
+    config.view.show_minimap = !saved.show_minimap;
+    config.view.minimap_scale = if saved.minimap_scale == 1.0 { 0.5 } else { 1.0 };
+    let mut game = crate::Game::new(&library, &config, patch, None)?;
+    assert_eq!(game.drawing.1.is_some(), config.view.show_minimap);
+    game.reload(&library, &path)?;
+    assert_eq!(game.drawing.1.is_some(), saved.show_minimap);
+    assert_eq!(game.view.minimap_scale, saved.minimap_scale);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a graphics adapter"]
 fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<()> {
     let library = headless_library()?;
     // Odd dimensions put the central pixel exactly on the camera's optical axis.

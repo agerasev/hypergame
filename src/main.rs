@@ -9,7 +9,7 @@ use futures::future::{Either, select};
 use wgame::{
     Library, Window, WindowConfig,
     app::time::Instant,
-    gfx::{Camera, Target, types::color},
+    gfx::{BakedScene, Camera, Target, types::color},
 };
 
 mod atmosphere;
@@ -24,6 +24,7 @@ mod walker;
 mod world;
 
 use config::{Config, observer::View};
+use projection::minimap::{self, Minimap};
 use walker::Walker;
 
 fn load_config(path: &Path) -> Result<(Config, world::Patch)> {
@@ -36,7 +37,8 @@ fn load_config(path: &Path) -> Result<(Config, world::Patch)> {
 struct Game {
     world: world::World,
     shader: projection::Shader,
-    drawing: projection::Drawing,
+    minimap: Option<Minimap>,
+    drawing: (projection::Drawing, Option<BakedScene>),
     walker: Walker,
     view: View,
 }
@@ -55,10 +57,16 @@ impl Game {
         let mut world = world::world(library, config, patch, [])?;
         let shader =
             projection::shader(library, &world.suns, world.ambient, Some(world.atmosphere))?;
-        let drawing = Self::drawing_at(&mut world, &shader, &walker)?;
+        let minimap = config
+            .view
+            .show_minimap
+            .then(|| Minimap::new(library, config))
+            .transpose()?;
+        let drawing = Self::drawing_at(&mut world, &shader, minimap.as_ref(), &walker)?;
         Ok(Self {
             world,
             shader,
+            minimap,
             drawing,
             walker,
             view: config.view,
@@ -68,10 +76,15 @@ impl Game {
     fn drawing_at(
         world: &mut world::World,
         shader: &projection::Shader,
+        minimap: Option<&Minimap>,
         walker: &Walker,
-    ) -> Result<projection::Drawing> {
+    ) -> Result<(projection::Drawing, Option<BakedScene>)> {
         let eye = walker.eye_pose()?;
-        projection::prepare(world.objects_near(eye)?, eye, shader)
+        let scene = projection::prepare(world.objects_near(eye)?, eye, shader)?;
+        let map = minimap
+            .map(|map| map.prepare(walker.ground_pose(), shader))
+            .transpose()?;
+        Ok((scene, map))
     }
 
     fn reload(&mut self, library: &Library, path: &Path) -> Result<()> {
@@ -198,6 +211,7 @@ async fn run(
             Ok(Some(Game::drawing_at(
                 &mut game.world,
                 &game.shader,
+                game.minimap.as_ref(),
                 &next,
             )?))
         })();
@@ -249,7 +263,11 @@ async fn run(
             camera_params = params;
         }
         frame.clear(color::BLACK);
-        game.drawing.draw(&mut frame, &camera);
+        let (scene, map) = &game.drawing;
+        scene.draw(&mut frame, &camera);
+        if let Some(map) = map {
+            minimap::draw(&mut frame, &camera, map, view.minimap_scale)?;
+        }
         frame.present();
         if let Some(title) = readout.title(Instant::now(), &game.walker) {
             raw.set_title(&title);

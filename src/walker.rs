@@ -57,6 +57,10 @@ impl Walker {
         self.observer.height + self.altitude
     }
 
+    pub(crate) fn ground_pose(&self) -> Pose {
+        self.ground
+    }
+
     pub(crate) fn coordinates(&self) -> ObserverCoordinates {
         let [_, x, y, _] = self.ground.apply_vector([1.0, 0.0, 0.0, 0.0]);
         // Bx(a) By(b) maps the origin to (cosh(a)cosh(b), sinh(a)cosh(b), sinh(b), 0).

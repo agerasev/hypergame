@@ -7,8 +7,11 @@ use wgame::{
     shapes::{material::MaterialBinding, prelude::ShapeFill, shader::ShaderConfig},
 };
 
-use super::{Pose, Shader, surfaces::PlaneRecord};
-use crate::world::{InfinitePlane, MAX_SUNS, Material, horosphere::Horosphere};
+use super::{
+    Pose, Shader,
+    surfaces::{PlaneRecord, material_words},
+};
+use crate::world::{InfinitePlane, MAX_SUNS, horosphere::Horosphere};
 
 #[derive(Clone, Attribute)]
 pub(super) struct HorosphereInstance {
@@ -31,16 +34,6 @@ pub(super) struct ShellUniform {
     materials: [[[f32; 4]; 4]; 4],
     grid: [f32; 4],  // center spacing, opening period, column and row phase
     parts: [f32; 4], // face presence and edge band thresholds, each exterior then interior
-}
-
-fn material_words(material: Material) -> [[f32; 4]; 4] {
-    [
-        material.ambient,
-        material.reflection,
-        material.transmission,
-        material.emission,
-    ]
-    .map(|[r, g, b]| [r, g, b, 0.0])
 }
 
 pub(super) fn config(shared_source: &str, display: &str) -> ShaderConfig {
@@ -176,7 +169,12 @@ impl Shader {
                     },
                 ],
             };
-            let lights = self.light.bind_horosphere(self.air.device(), &uniform);
+            let lights = self.light.bind_uniform(
+                self.air.device(),
+                &self.light.horosphere_layout,
+                "Horosphere facets, edges and Sun planes",
+                &uniform,
+            );
             let material = self
                 .horosphere
                 .material(vec![lights, air.clone()], instance)?;
