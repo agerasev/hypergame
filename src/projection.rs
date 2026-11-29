@@ -134,7 +134,7 @@ pub(crate) fn shader(
         .varying(Varyings::bindings())
         .vertex_source(surface_vertex("placed"))
         .fragment_color_source(format!(
-            "let linear = display_linear(color.rgb * illuminate(input) + air_to_surface(input.eye_point)); color = vec4<f32>({display}, color.a);"
+            "let linear = color.rgb * illuminate(input) + air_to_surface(input.eye_point); color = vec4<f32>({display}, color.a);"
         ));
     let air = AirBindings::new(device, atmosphere, suns)?;
     let layouts = [light.layout.clone(), air.layout.clone()];
@@ -146,7 +146,7 @@ pub(crate) fn shader(
             output.eye_point = vec4<f32>(ndc.x/view_matrix[0][0], ndc.y/view_matrix[1][1], -1.0, 0.0);
         ")
         .fragment_color_source(format!(
-            "let linear = display_linear(color.rgb + air_glow(input.eye_point.xyz, 0.0)); color = vec4<f32>({display}, 1.0);"
+            "let linear = color.rgb + air_glow(input.eye_point.xyz, 0.0); color = vec4<f32>({display}, 1.0);"
         ));
     let sky = MeshShader::new(shapes, sky_config, &layouts)?;
     let horosphere = MeshShader::new(

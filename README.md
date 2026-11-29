@@ -150,14 +150,15 @@ the disk's angular radius `a` satisfies `sin(a) = 1/cosh(d/R)`.
 The shader integrates the incoming light over the part of this disk above
 the receiving face's horizon. Thin grass blades also transmit some direct
 light, so a backlit blade still shows its green color. Each Sun's
-`disk_radiance` is the linear RGB emission of its visible disk before adding
-foreground air and mapping highlights to the display. Its independent
-`surface_radiance` colors reflections and transmitted light.
+`disk_radiance` is the linear RGB emission of its visible disk, to which the
+foreground air adds scattered light. Each Sun's independent `surface_radiance`
+colors reflections and transmitted light.
 Each Sun’s `ambient.color` adds diffuse fill above the shared `ambient.night`
 floor. Each material scales the combined fill with its own `material.ambient`.
 The weight of that fill is `clamp(response_factor × peak × sin²(a), 0, 1)^response_exponent`,
 where `peak` is the largest channel of that Sun's surface radiance. The shader
-sums all contributions in linear RGB before mapping highlights to the display.
+sums all contributions in linear RGB. On an SDR display each channel saturates
+independently at 1, so a disk with radiance `[100, 100, 60]` appears white.
 The model omits cast shadows.
 
 Each Earth pentagon generates its own stars. A star's foot is sampled uniformly

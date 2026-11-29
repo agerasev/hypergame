@@ -413,37 +413,41 @@ fn configured_sun_disk_and_reflected_sunlight_have_independent_colors() -> Resul
     let sun = &mut config.suns[0];
     sun.ground_offset = [0.0; 2];
     sun.distance = 1.0;
-    sun.disk_radiance = [2.0, 0.5, 0.0];
     sun.surface_radiance = [0.0, 0.0, 1.0];
     sun.ambient.color = [0.0; 3];
     config.earth.grid.view_radius = 0.1;
-    let patch = world::Patch::new(&config.earth.grid, config.max_sites_per_tile())?;
-    let mut world = world::world(&library, &config, patch, [])?;
-    let shader = projection::shader(&library, &world.suns, NO_AMBIENT, None)?;
-    let surfaces = Objects {
-        planes: world.objects_near(Pose::identity())?.planes.clone(),
-        ..Objects::default()
-    };
     let size = (33, 33);
     let mut target = library
         .texturing()
         .render_texture(size, Default::default())?;
     let camera = Camera::new(library.state(), projection::camera_matrix(size, 1.0, 0.005));
-    // From just above noon the upward view sees the display-mapped disk.
-    // The white ground below receives the blue source radiance times sech²(gap).
-    for (pitch, expected) in [
-        (FRAC_PI_2, Vec3::new(1.0, 0.25, 0.0)),
-        (-FRAC_PI_2, Vec3::Z / 1.0_f32.cosh().powi(2)),
+    for (disk_radiance, visible_disk) in [
+        ([2.0, 0.5, 0.0], Vec3::new(1.0, 0.5, 0.0)),
+        ([100.0, 100.0, 60.0], Vec3::ONE),
     ] {
-        let eye = eye_at(Pose::identity(), 0.1, pitch)?;
-        let drawing = projection::prepare(&surfaces, eye, &shader)?;
-        let image = snapshot(&mut target, &camera, &drawing)?;
-        let pixel = image.data()[image.data().len() / 2];
-        let actual = Vec3::new(pixel.r.to_f32(), pixel.g.to_f32(), pixel.b.to_f32());
-        assert!(
-            actual.abs_diff_eq(expected, 0.006),
-            "{actual} vs {expected}"
-        );
+        config.suns[0].disk_radiance = disk_radiance;
+        let patch = world::Patch::new(&config.earth.grid, config.max_sites_per_tile())?;
+        let mut world = world::world(&library, &config, patch, [])?;
+        let shader = projection::shader(&library, &world.suns, NO_AMBIENT, None)?;
+        let surfaces = Objects {
+            planes: world.objects_near(Pose::identity())?.planes.clone(),
+            ..Objects::default()
+        };
+        // Looking down measures reflected light from the same blue source in both cases.
+        for (pitch, expected) in [
+            (FRAC_PI_2, visible_disk),
+            (-FRAC_PI_2, Vec3::Z / 1.0_f32.cosh().powi(2)),
+        ] {
+            let eye = eye_at(Pose::identity(), 0.1, pitch)?;
+            let drawing = projection::prepare(&surfaces, eye, &shader)?;
+            let image = snapshot(&mut target, &camera, &drawing)?;
+            let pixel = image.data()[image.data().len() / 2];
+            let actual = Vec3::new(pixel.r.to_f32(), pixel.g.to_f32(), pixel.b.to_f32());
+            assert!(
+                actual.abs_diff_eq(expected, 0.006),
+                "disk {disk_radiance:?}, pitch {pitch}: {actual} vs {expected}"
+            );
+        }
     }
     Ok(())
 }
@@ -701,8 +705,7 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
         f64::from(fill.night[0]),
     );
 
-    // Add the projected irradiances of three distinct disks. The brightest
-    // channel exceeds one, so channel ratios also test the final display mapping.
+    // Add the projected irradiances of three distinct disks before clipping each channel.
     let mut suns = Vec::new();
     let mut direct = Vec3::ZERO;
     let mut ambient = Vec3::from(fill.night);
@@ -740,8 +743,7 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
         }),
     )?;
     for (height, direct) in [(0.2, direct), (-0.2, Vec3::ZERO)] {
-        let linear = direct + ambient;
-        let expected = linear / linear.max_element().max(1.0);
+        let expected = (direct + ambient).min(Vec3::ONE);
         let frame = render(&earth, above(Pose::identity(), height)?, &combined)?;
         let p = frame.data()[CENTER * WIDTH + CENTER];
         let actual = Vec3::new(p.r.to_f32(), p.g.to_f32(), p.b.to_f32());

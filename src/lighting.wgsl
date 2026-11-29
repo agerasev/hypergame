@@ -62,11 +62,6 @@ fn surface_light(material: SurfaceMaterial, planes: array<vec4<f32>, MAX_SUNS>,
         + material.reflection * front_light + material.transmission * back_light;
 }
 
-// Fit overbright highlights into the display gamut while preserving their hue.
-fn display_linear(linear: vec3<f32>) -> vec3<f32> {
-    return linear / max(1.0, max(linear.r, max(linear.g, linear.b)));
-}
-
 fn encode_srgb(linear: vec3<f32>) -> vec3<f32> {
     return select(12.92*linear, 1.055*pow(linear,vec3<f32>(1.0/2.4))-0.055, linear > vec3<f32>(0.0031308));
 }

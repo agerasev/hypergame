@@ -64,7 +64,7 @@ pub(super) fn config(shared_source: &str, display: &str) -> ShaderConfig {
             if hit.travel <= 0.0 {{ discard; }}
             fragment_depth = 1.0 - near / hit.travel;
             let lit = surface_light(shell.materials[hit.part], shell.planes, hit.klein, hit.rho, hit.normal);
-            let linear = display_linear(lit + air_glow(eye_ray, hit.rho / (1.0 + hit.travel)));
+            let linear = lit + air_glow(eye_ray, hit.rho / (1.0 + hit.travel));
             color = vec4<f32>({display}, 1.0);
         "))
 }
