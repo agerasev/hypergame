@@ -26,6 +26,8 @@ ambient = {
   response_factor = 1.0,
   response_exponent = 1.0,
 }
+# Ground distance from noon inside which this Sun excludes the night population.
+night_radius = 2.0
 
 [suns.vegetation]
 # Density is plants per R². Size is a uniform range of species mesh scales.
@@ -61,6 +63,7 @@ ambient = {
   response_factor = 0.8,
   response_exponent = 1.0,
 }
+night_radius = 3.0
 
 [suns.vegetation]
 grass = {
@@ -73,6 +76,7 @@ grass = {
 [[suns]]
 # A small high-radiance blue Sun.
 ground_offset = [6, 2]
+night_radius = 4.0
 distance = 3.2
 disk_radiance = [120.0, 240.0, 360.0]
 surface_radiance = [600.0, 800.0, 1000.0]
@@ -189,7 +193,7 @@ max_frame_seconds = 0.1  # maximum time advanced in one interactive frame
 seed = 0
 
 # Each Sun lists the species it supports. These values set the shared night
-# baseline; meshes, materials, and candidate sites belong to the species.
+# baseline, mesh dimensions, vertex colors and materials for each species.
 [vegetation.deciduous]
 height = 0.0625
 bark = [0.29, 0.14, 0.055]
@@ -206,7 +210,7 @@ foliage.middle = [0.095, 0.39, 0.15]
 foliage.upper = [0.15, 0.47, 0.18]
 material.ambient = [1, 1, 1]
 material.reflection = [1, 1, 1]
-ecology = { night_density = 0.03087, night_size = [0.143, 0.22] }
+ecology = { night_density = 1.0, night_size = [0.2, 0.5] }
 
 [vegetation.grass]
 blades = 9
@@ -219,4 +223,4 @@ colors.tip = [0.35, 0.61, 0.13]
 material.ambient = [1, 1, 1]
 material.reflection = [0.78, 0.78, 0.78]
 material.transmission = [0.22, 0.22, 0.22]
-ecology = { night_density = 0.30866, night_size = [0.1625, 0.25] }
+ecology = { night_density = 1.0, night_size = [0.1625, 0.25] }

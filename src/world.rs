@@ -1,8 +1,4 @@
-use std::{
-    collections::BTreeMap,
-    f64::consts::{FRAC_PI_2, TAU},
-    rc::Rc,
-};
+use std::{collections::BTreeMap, rc::Rc};
 
 use anyhow::{Context, Result, ensure};
 use ccgeom::{Geometry3, Hyperboloid3, Space3};
@@ -83,7 +79,6 @@ pub struct World {
     placed: BTreeMap<TileId, Vec<Object<Polygon>>>,
     plants: Plants,
     vegetation: Vegetation,
-    candidate_densities: [f64; 3],
     biomes: Biomes,
     pub suns: Vec<Sun>,
     pub ambient: AmbientLight,
@@ -221,28 +216,17 @@ impl World {
         let biomes = self.biomes.in_frame(frame)?;
         let sampler = RootSampler::new();
         let mut meshes = Vec::new();
-        for (species, envelope) in Species::ALL.into_iter().zip(self.candidate_densities) {
+        for species in Species::ALL {
             let ecology = species.ecology(vegetation);
-            // Separate streams keep a species' candidates stable while tuning its neighbors.
-            let mut samples = Samples(seed.wrapping_add(species as u64));
-            for _ in 0..samples.site_count(envelope * FRAC_PI_2) {
-                let root = sampler.local_root(&mut samples)?;
-                let occupied = samples.next();
-                let size_quantile = samples.next();
-                let yaw = TAU * samples.next();
-                let position = root.apply_vector([1.0, 0.0, 0.0, 0.0]);
-                let (density, [small, large]) = biomes.at(position, species, ecology);
-                if occupied * envelope >= density {
-                    continue;
-                }
-                let size = small + (large - small) * size_quantile;
+            biomes.sample_species(seed, species, ecology, &sampler, |root, size, yaw| {
                 let (shape, material) = self.plants.grown(species, size);
                 meshes.push(Object {
                     shape,
                     pose: root.chain(&Pose::from_isometry(Hyperboloid3::rotate_z(yaw))?)?,
                     material,
                 });
-            }
+                Ok(())
+            })?;
         }
         Ok(meshes)
     }
@@ -266,7 +250,11 @@ pub fn world(
         let noon = Hyperboloid3::shift_x(source.ground_offset[0])
             .chain(Hyperboloid3::shift_y(source.ground_offset[1]));
         let pose = Pose::from_isometry(noon.chain(Hyperboloid3::shift_z(source.distance)))?;
-        biomes.push((Pose::from_isometry(noon)?, source.vegetation));
+        biomes.push((
+            Pose::from_isometry(noon)?,
+            source.night_radius,
+            source.vegetation,
+        ));
         planes.push(Object {
             shape: InfinitePlane,
             pose,
@@ -301,7 +289,6 @@ pub fn world(
         stars: config.stars,
         plants: Plants::new(library, &config.vegetation)?,
         vegetation: config.vegetation.clone(),
-        candidate_densities: config.candidate_densities(),
         biomes: Biomes::new(biomes)?,
         suns,
         ambient: config.ambient,

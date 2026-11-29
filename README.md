@@ -105,29 +105,34 @@ As you walk away, its disk shrinks and approaches the horizon.
 Each Sun owns a `[suns.vegetation]` table with one Gaussian ground-distance
 profile for each species it supports. Omit a species to give it no
 contribution from that Sun, or set `vegetation = {}` on a Sun with no biome.
-In deep night the shared `night_density` and `night_size` leave occasional
-tufts of grass and rarer small pines. [Vegetation model](src/world/ecology.rs)
+Each species also has a uniform night population with density `night_density`
+and size range `night_size`. A Sun excludes this population from the ground
+disk centered at its noon point with radius `night_radius`, in curvature radii.
+Set the radius to zero to allow night plants right up to noon. The radius
+only controls night plants. Sun-grown plants can extend beyond it.
 
 At ground distance `r` from noon, the weight
-`2^(−((r − peak_radius) / half_width)²)` interpolates the expected number
-of plants per square curvature radius from `night_density` to `peak_density`.
-The same weight interpolates both ends of the size range from `night_size`
+`2^(−((r − peak_radius) / half_width)²)` times `peak_density` gives this
+Sun's expected plants per square curvature radius. The same weight
+interpolates both ends of their size range from `night_size`
 to `peak_size`. Each plant draws its scale uniformly from that local range.
 A scale of 1 uses the species' full mesh.
 
 `peak_radius = 0` centers the biome at noon. For example, a pine belt with
 `peak_radius = 1.5` and `half_width = 0.5` reaches its peak density and
-peak size range at `1.5R`. At `1R` and `2R`, density and both size bounds
-are halfway between their night and peak values. Where biomes overlap, the
-species uses the highest local density, the highest lower size bound, and
-the highest upper size bound. Lighting has no effect on these distributions.
+peak size range at `1.5R`. At `1R` and `2R`, this Sun contributes half its
+peak density and each size bound is halfway to its night value. Where
+biomes overlap, their densities add and each Sun grows its own plants.
 
 Vegetation grows on a regular `{5,4}` grid. Each tile is a geodesic pentagon
 with five right angles, and four tiles meet at each corner. Each pentagon
-covers `πR²/2`. For each species, the sampler generates candidate roots
-uniformly by ground area at the larger of its night density and its highest
-configured peak. The chance of keeping a candidate is the local density
-divided by that candidate density. Each species has its own seeded sequence.
+covers `πR²/2`. Night roots are drawn uniformly by ground area. Fractional
+counts are rounded probabilistically, so a night density of `0.1` gives a
+tile outside all night-exclusion disks one baseline plant with probability
+`0.1 × π/2 ≈ 16%`. For each Sun, the sampler allocates more draws to tile
+sectors near its species' Gaussian ring and corrects for the exact density
+at each root. Each species has separate seeded sequences for night and for
+each Sun. [Vegetation sampler](src/world/ecology.rs)
 
 Crossing a tile boundary updates the loaded ground objects. The game keeps every
 tile that could come within `earth.grid.view_radius` of the observer's feet anywhere in

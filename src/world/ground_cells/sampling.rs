@@ -1,4 +1,7 @@
-use std::f64::consts::TAU;
+use std::{
+    f64::consts::{FRAC_PI_2, PI, TAU},
+    sync::LazyLock,
+};
 
 use anyhow::{Context, Result};
 use ccgeom::Space3;
@@ -6,6 +9,48 @@ use ccgeom::Space3;
 use crate::{pose::Pose, world::Samples};
 
 use super::tile::{circumradius, inradius, side_direction};
+
+/// Two concentric rings, each split into the five identical face sectors.
+/// Every sector has known hyperbolic area and lies in its given bounding disk.
+pub(in crate::world) struct PlantSector {
+    pub area: f64,
+    pub center: [f64; 4],
+    pub radius: f64,
+    w_min: f64,
+    w_span: f64,
+    bearing: f64,
+}
+
+pub(in crate::world) static PLANT_SECTORS: LazyLock<[PlantSector; 10]> = LazyLock::new(|| {
+    let outer = circumradius();
+    let split = outer / 2.0; // The entire inner disk fits inside the pentagon.
+    let disk_area = TAU * (split.cosh() - 1.0);
+    std::array::from_fn(|i| {
+        let bearing = TAU * (i % 5) as f64 / 5.0;
+        let (lo, hi, area) = if i < 5 {
+            (0.0, split, disk_area / 5.0)
+        } else {
+            (split, outer, (FRAC_PI_2 - disk_area) / 5.0)
+        };
+        let mid = (lo + hi) / 2.0;
+        // Distance from the midpoint on the bisector is largest at an angular
+        // endpoint. Its cosh is convex in radial distance, so check both ends.
+        let farthest = |r: f64| r.cosh() * mid.cosh() - r.sinh() * mid.sinh() * (PI / 5.0).cos();
+        PlantSector {
+            area,
+            center: [
+                mid.cosh(),
+                mid.sinh() * bearing.cos(),
+                -mid.sinh() * bearing.sin(),
+                0.0,
+            ],
+            radius: farthest(lo).max(farthest(hi)).acosh(),
+            w_min: lo.cosh(),
+            w_span: hi.cosh() - lo.cosh(),
+            bearing,
+        }
+    })
+});
 
 pub(in crate::world) struct RootSampler {
     sides: [[f64; 2]; 5],
@@ -24,11 +69,36 @@ impl RootSampler {
 
     /// Sample in the bounded coordinates of the upright tile frame.
     pub(in crate::world) fn local_root(&self, samples: &mut Samples) -> Result<Pose> {
+        self.sample(samples, 1.0, self.disk_area_factor, 0.0, TAU)
+    }
+
+    pub(in crate::world) fn sector_root(
+        &self,
+        sector: &PlantSector,
+        samples: &mut Samples,
+    ) -> Result<Pose> {
+        self.sample(
+            samples,
+            sector.w_min,
+            sector.w_span,
+            sector.bearing - PI / 5.0,
+            TAU / 5.0,
+        )
+    }
+
+    fn sample(
+        &self,
+        samples: &mut Samples,
+        w_min: f64,
+        w_span: f64,
+        start: f64,
+        arc: f64,
+    ) -> Result<Pose> {
         loop {
             // A disk of radius r has area 2π(cosh(r) - 1) in curvature units.
-            let w = 1.0 + self.disk_area_factor * samples.next();
+            let w = w_min + w_span * samples.next();
             // Seeded azimuths run clockwise in the tile's local XY plane.
-            let (y, x) = (-TAU * samples.next()).sin_cos();
+            let (y, x) = (-(start + arc * samples.next())).sin_cos();
             let sinh_r = ((w - 1.0) * (w + 1.0)).sqrt();
             // In the local Klein disk the five sides are straight lines.
             if self

@@ -13,7 +13,7 @@ pub(super) fn inradius() -> f64 {
     (FRAC_PI_4.cos() / (PI / 5.0).sin()).acosh()
 }
 
-pub(super) fn circumradius() -> f64 {
+pub(in crate::world) fn circumradius() -> f64 {
     (1.0 / (PI / 5.0).tan()).acosh()
 }
 

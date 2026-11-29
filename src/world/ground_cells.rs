@@ -8,8 +8,8 @@ use crate::{config::GroundGrid, pose::Pose};
 mod sampling;
 mod tile;
 
-pub(super) use sampling::RootSampler;
-pub(super) use tile::TileId;
+pub(super) use sampling::{PLANT_SECTORS, RootSampler};
+pub(super) use tile::{TileId, circumradius};
 
 type Vector = [f64; 4];
 

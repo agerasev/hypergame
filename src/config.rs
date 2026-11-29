@@ -66,6 +66,7 @@ pub(crate) struct GroundGrid {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Sun {
     pub ground_offset: [f64; 2],
+    pub night_radius: f64,
     pub distance: f64,
     pub disk_radiance: [f32; 3],
     pub surface_radiance: [f32; 3],
@@ -76,6 +77,10 @@ pub(crate) struct Sun {
 
 impl Sun {
     fn validate(&self, air_height: f64) -> Result<()> {
+        ensure!(
+            self.night_radius.is_finite() && self.night_radius >= 0.0,
+            "night_radius must be finite and nonnegative"
+        );
         let origin_w =
             self.distance.cosh() * self.ground_offset[0].cosh() * self.ground_offset[1].cosh();
         ensure!(
@@ -161,23 +166,20 @@ pub(crate) struct Air {
 }
 
 impl Config {
-    pub(crate) fn candidate_densities(&self) -> [f64; 3] {
-        Species::ALL.map(|species| {
-            self.suns
+    /// Each independent night or Sun population can round up once per tile.
+    pub(crate) fn max_sites_per_tile(&self) -> u64 {
+        let sites = |density: f64| (density * std::f64::consts::FRAC_PI_2).ceil() as u64;
+        let mut plants = 0;
+        for species in Species::ALL {
+            plants += sites(species.ecology(&self.vegetation).night_density);
+            for profile in self
+                .suns
                 .iter()
                 .filter_map(|sun| species.profile(&sun.vegetation))
-                .map(|profile| profile.peak_density)
-                .fold(species.ecology(&self.vegetation).night_density, f64::max)
-        })
-    }
-
-    /// Upper bound before stochastic rounding and plant occupancy sampling.
-    pub(crate) fn max_sites_per_tile(&self) -> u64 {
-        let plants: u64 = self
-            .candidate_densities()
-            .into_iter()
-            .map(|density| (density * std::f64::consts::FRAC_PI_2).ceil() as u64)
-            .sum();
+            {
+                plants += sites(profile.peak_density);
+            }
+        }
         plants + self.stars.mean_per_tile().ceil() as u64
     }
 
@@ -339,6 +341,27 @@ mod tests {
             .remove("disk_radiance");
         let error = Config::parse(&toml::to_string(&document)?).unwrap_err();
         assert!(error.to_string().contains("disk_radiance"));
+        Ok(())
+    }
+
+    #[test]
+    fn suns_require_a_finite_nonnegative_night_radius() -> Result<()> {
+        let mut document: toml::Value = toml::from_str(WORLD)?;
+        for value in [0.0, -1.0, f64::INFINITY, f64::NAN] {
+            document["suns"][0]["night_radius"] = value.into();
+            let parsed = Config::parse(&toml::to_string(&document)?);
+            if value == 0.0 {
+                parsed?;
+            } else {
+                assert!(format!("{:#}", parsed.unwrap_err()).contains("night_radius"));
+            }
+        }
+        document["suns"][0]
+            .as_table_mut()
+            .unwrap()
+            .remove("night_radius");
+        let error = Config::parse(&toml::to_string(&document)?).unwrap_err();
+        assert!(error.to_string().contains("night_radius"));
         Ok(())
     }
 
