@@ -251,7 +251,7 @@ ecology = { night_density = 1.0, night_size = [0.1625, 0.25] }
 
 [vegetation.dead_tree]
 height = 0.073
-colors.bark = [0.24, 0.17, 0.12]
+colors.bark = [0.095, 0.102, 0.11]
 colors.wood = [0.76, 0.64, 0.45]
 material.ambient = [1, 1, 1]
 material.reflection = [0.86, 0.83, 0.78]
