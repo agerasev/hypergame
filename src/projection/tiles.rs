@@ -29,9 +29,8 @@ impl BakedTile {
         let inverse = tile.pose.inverse()?;
         let suns = shader
             .light
-            .poses
-            .iter()
-            .map(|pose| inverse.chain(pose))
+            .poses()
+            .map(|pose| inverse.chain(&pose))
             .collect::<Result<Vec<_>>>()?;
         let mut meshes = Vec::new();
         // Even a whole tile of identical objects must fit Wgame's instance buffers.
@@ -45,9 +44,13 @@ impl BakedTile {
             )]
             let mut indices = HashMap::new();
             let mut batches = Vec::new();
-            for mesh in
-                shader.mesh_batch(chunk, Pose::identity(), &suns, &shader.tile_mesh, &binding)?
-            {
+            for mesh in shader.mesh_batch(
+                chunk,
+                Pose::identity(),
+                suns.iter().copied(),
+                &shader.tile_mesh,
+                &binding,
+            )? {
                 let index = indices.entry(mesh.resource()).or_insert_with(|| {
                     batches.push(Scene::default());
                     batches.len() - 1
@@ -61,9 +64,13 @@ impl BakedTile {
         let mut planes = Vec::new();
         for chunk in tile.planes.chunks(capacity) {
             let mut batch = Scene::default();
-            for mesh in
-                shader.plane_batch(chunk, Pose::identity(), &suns, &shader.tile_plane, &binding)?
-            {
+            for mesh in shader.plane_batch(
+                chunk,
+                Pose::identity(),
+                suns.iter().copied(),
+                &shader.tile_plane,
+                &binding,
+            )? {
                 batch.add(&mesh);
             }
             planes.push(batch.bake());

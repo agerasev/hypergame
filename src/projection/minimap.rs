@@ -125,7 +125,7 @@ impl Minimap {
     pub(crate) fn prepare(&self, ground_pose: Pose, shader: &Shader) -> Result<BakedScene> {
         let view = ground_pose.inverse()?;
         let uniform = GroundUniform {
-            planes: plane_record(view, &shader.light.poses)?,
+            planes: plane_record(view, shader.light.poses())?,
             material: self.earth,
         };
         let binding = shader.light.bind_uniform(

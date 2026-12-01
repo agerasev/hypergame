@@ -30,7 +30,6 @@ pub(crate) struct AirBindings {
     /// Only Suns with a nonzero contribution to scattering are uploaded.
     sources: Vec<AirSource>,
     sprites: sprites::Atlas,
-    surface_details: Vec<Option<SunDetail>>,
     pub(crate) fog: FogVolumes,
 }
 
@@ -185,11 +184,6 @@ impl AirBindings {
             atmosphere,
             sources,
             sprites,
-            surface_details: suns
-                .iter()
-                .filter(|s| s.surface_radiance != [0.; 3])
-                .map(|s| s.detail)
-                .collect(),
             fog,
         })
     }
@@ -198,12 +192,17 @@ impl AirBindings {
         self.atmosphere.map(|air| Vec3::from_array(air.background))
     }
 
-    pub(crate) fn words(&self, view: Pose, fog_count: u32) -> Result<AirFrame> {
-        let mut frame = AirFrame::zeroed();
-        frame.fog_count = fog_count;
-        for (weight, detail) in frame.surface_weights.iter_mut().zip(&self.surface_details) {
-            *weight = detail.map_or(Ok(1.), |d| d.near_weight(view))?;
-        }
+    pub(crate) fn words(
+        &self,
+        view: Pose,
+        fog_count: u32,
+        surface_weights: [f32; 4],
+    ) -> Result<AirFrame> {
+        let mut frame = AirFrame {
+            fog_count,
+            surface_weights,
+            ..AirFrame::zeroed()
+        };
         if let Some(atmosphere) = self.atmosphere {
             let plane = |pose| -> Result<[f32; 4]> {
                 let [w, x, y, z] = view.chain(pose)?.apply_vector(InfinitePlane::NORMAL);

@@ -1150,26 +1150,39 @@ fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Re
             );
         }
     }
-    // Surface illumination fades independently of the Sun's disk or atmosphere.
+    // The scattering-only Sun has no surface slot. The red Sun fades, and
+    // the green Sun stays at full weight in the following slot.
     let direct = Sun {
         ambient: SunAmbient {
-            color: [0.3; 3],
+            color: [0.3, 0., 0.],
             response_factor: 10_000.0,
             response_exponent: 1.0,
         },
-        ..plane_light(sun.pose, [1.; 3], [0.; 3])
+        ..plane_light(sun.pose, [1., 0., 0.], [0.; 3])
     };
-    let full = projection::shader(&library, &[direct], NO_AMBIENT, None)?;
+    let steady = Sun {
+        surface_radiance: [0., 1., 0.],
+        ambient: SunAmbient {
+            color: [0., 0.3, 0.],
+            ..direct.ambient
+        },
+        ..direct
+    };
+    let full = projection::shader(&library, &[direct, steady], NO_AMBIENT, None)?;
     let gated = projection::shader(
         &library,
-        &[Sun {
-            detail: Some(SunDetail {
-                noon,
-                altitude: height,
-                range: [1., 3.],
-            }),
-            ..direct
-        }],
+        &[
+            sun,
+            Sun {
+                detail: Some(SunDetail {
+                    noon,
+                    altitude: height,
+                    range: [1., 3.],
+                }),
+                ..direct
+            },
+            steady,
+        ],
         NO_AMBIENT,
         None,
     )?;
@@ -1188,17 +1201,20 @@ fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Re
             }],
             ..Objects::default()
         };
-        let mut sample = |shader| -> Result<f32> {
+        let mut sample = |shader| -> Result<[f32; 2]> {
             let image = snapshot(
                 &mut target,
                 &camera,
                 &projection::prepare(&scene, eye, shader)?,
             )?;
-            Ok(image.data()[32 * 65 + 32].r.to_f32())
+            let pixel = image.data()[32 * 65 + 32];
+            Ok([pixel.r.to_f32(), pixel.g.to_f32()])
         };
-        let exact = sample(&full)?;
-        assert!(exact > 0.);
-        assert!((sample(&gated)? - weight * exact).abs() < 0.004);
+        let [red, green] = sample(&full)?;
+        let [faded, unchanged] = sample(&gated)?;
+        assert!(red > 0. && green > 0.);
+        assert!((faded - weight * red).abs() < 0.004);
+        assert_eq!(unchanged, green);
     }
     Ok(())
 }

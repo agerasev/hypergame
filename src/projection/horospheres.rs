@@ -151,8 +151,8 @@ impl Shader {
             );
             // Express each Sun normal in the same eye-centered basis as the ray.
             let mut record: PlaneRecord = [[0.0; 4]; MAX_SUNS];
-            for (slot, sun) in record.iter_mut().zip(&self.light.poses) {
-                let normal = view.chain(sun)?.apply_vector(InfinitePlane::NORMAL);
+            for (slot, sun) in record.iter_mut().zip(self.light.poses()) {
+                let normal = view.chain(&sun)?.apply_vector(InfinitePlane::NORMAL);
                 let n = spatial(normal);
                 *slot = [n.dot(right), n.dot(forward), n.dot(up), normal[0]].map(|t| t as f32);
                 ensure!(

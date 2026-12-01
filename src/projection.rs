@@ -277,9 +277,11 @@ impl Drawing {
 pub(crate) fn prepare(objects: &Objects, camera: Pose, shader: &Shader) -> Result<Drawing> {
     let view = camera.inverse()?;
     let fog = shader.air.fog.prepare(view, &objects.horospheres)?;
-    let atmosphere = shader
-        .air
-        .words(view, fog.as_ref().map_or(0, FogUpload::count))?;
+    let atmosphere = shader.air.words(
+        view,
+        fog.as_ref().map_or(0, FogUpload::count),
+        shader.light.weights(view)?,
+    )?;
     let air = shader.air.binding(&atmosphere);
     let background = shader
         .air
@@ -305,7 +307,7 @@ pub(crate) fn prepare(objects: &Objects, camera: Pose, shader: &Shader) -> Resul
     let mut planes = Vec::new();
     for chunk in objects.planes.chunks(capacity) {
         let mut scene = Scene::default();
-        for plane in shader.plane_batch(chunk, view, &shader.light.poses, &shader.plane, &air)? {
+        for plane in shader.plane_batch(chunk, view, shader.light.poses(), &shader.plane, &air)? {
             scene.add(&plane);
         }
         planes.push(scene.bake());
@@ -313,7 +315,7 @@ pub(crate) fn prepare(objects: &Objects, camera: Pose, shader: &Shader) -> Resul
     let mut meshes = Vec::new();
     for chunk in objects.meshes.chunks(capacity) {
         let mut scene = Scene::default();
-        for mesh in shader.mesh_batch(chunk, view, &shader.light.poses, &shader.mesh, &air)? {
+        for mesh in shader.mesh_batch(chunk, view, shader.light.poses(), &shader.mesh, &air)? {
             scene.add(&mesh);
         }
         meshes.push(scene.bake());

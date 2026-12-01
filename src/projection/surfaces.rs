@@ -38,10 +38,10 @@ pub(super) fn material_words(material: Material) -> [[f32; 4]; 4] {
     .map(|[r, g, b]| [r, g, b, 0.0])
 }
 
-pub(super) fn plane_record(view: Pose, suns: &[Pose]) -> Result<PlaneRecord> {
+pub(super) fn plane_record(view: Pose, suns: impl Iterator<Item = Pose>) -> Result<PlaneRecord> {
     let mut record = [[0.0; 4]; MAX_SUNS];
     for (plane, sun) in record.iter_mut().zip(suns) {
-        let [w, x, y, z] = view.chain(sun)?.apply_vector(InfinitePlane::NORMAL);
+        let [w, x, y, z] = view.chain(&sun)?.apply_vector(InfinitePlane::NORMAL);
         *plane = [x as f32, y as f32, z as f32, w as f32];
         ensure!(
             plane.iter().all(|v| v.is_finite()),
@@ -55,7 +55,7 @@ pub(super) const SURFACES_PER_BATCH: usize = (16 * 1024) / size_of::<PlaneRecord
 const PLANE_BUFFER_SIZE: u64 = (SURFACES_PER_BATCH * size_of::<PlaneRecord>()) as u64;
 
 pub(super) struct SurfaceLights {
-    pub(super) poses: Vec<Pose>,
+    suns: Vec<Sun>,
     pub(super) layout: wgpu::BindGroupLayout,
     pub(super) horosphere_layout: wgpu::BindGroupLayout,
     parameters: wgpu::Buffer,
@@ -65,10 +65,12 @@ pub(super) struct SurfaceLights {
 impl SurfaceLights {
     pub(super) fn new(device: &wgpu::Device, suns: &[Sun], ambient: AmbientLight) -> Result<Self> {
         let mut words = LightParameters::default();
-        let mut poses = Vec::new();
-        for sun in suns.iter().filter(|s| s.surface_radiance != [0.0; 3]) {
-            let i = poses.len();
-            poses.push(sun.pose);
+        let suns: Vec<_> = suns
+            .iter()
+            .copied()
+            .filter(|s| s.surface_radiance != [0.0; 3])
+            .collect();
+        for (i, sun) in suns.iter().enumerate() {
             words[1 + 2 * i] = Vec3::from_array(sun.surface_radiance)
                 .extend(sun.ambient.response_factor)
                 .to_array();
@@ -77,7 +79,7 @@ impl SurfaceLights {
                 .to_array();
         }
         words[0] = Vec3::from_array(ambient.night)
-            .extend(poses.len() as f32)
+            .extend(suns.len() as f32)
             .to_array();
         ensure!(
             words.iter().flatten().all(|&x| x.is_finite() && x >= 0.0),
@@ -102,12 +104,26 @@ impl SurfaceLights {
         });
         let unlit = Self::bind(device, &layout, &parameters, &[])?;
         Ok(Self {
-            poses,
+            suns,
             layout,
             horosphere_layout,
             parameters,
             unlit,
         })
+    }
+
+    pub(super) fn poses(&self) -> impl ExactSizeIterator<Item = Pose> + Clone {
+        self.suns.iter().map(|sun| sun.pose)
+    }
+
+    pub(super) fn weights(&self, view: Pose) -> Result<[f32; 4]> {
+        let mut weights = [0.0; 4];
+        for (slot, sun) in weights.iter_mut().zip(&self.suns) {
+            *slot = sun
+                .detail
+                .map_or(Ok(1.0), |detail| detail.near_weight(view))?;
+        }
+        Ok(weights)
     }
 
     pub(super) fn layout_for(
@@ -222,7 +238,7 @@ impl Shader {
         &self,
         objects: &[Object<Polygon>],
         view: Pose,
-        suns: &[Pose],
+        suns: impl ExactSizeIterator<Item = Pose> + Clone,
         pipeline: &MeshShader<Instance>,
         air: &MaterialBinding,
     ) -> Result<Vec<MaterialMesh<Instance>>> {
@@ -245,7 +261,7 @@ impl Shader {
         &self,
         objects: &[Object<InfinitePlane>],
         view: Pose,
-        suns: &[Pose],
+        suns: impl ExactSizeIterator<Item = Pose> + Clone,
         pipeline: &MeshShader<Instance>,
         air: &MaterialBinding,
     ) -> Result<Vec<MaterialMesh<Instance>>> {
@@ -271,7 +287,7 @@ impl Shader {
     fn batch<'a>(
         &self,
         surfaces: impl Iterator<Item = Result<Surface<'a>>>,
-        suns: &[Pose],
+        suns: impl ExactSizeIterator<Item = Pose> + Clone,
         pipeline: &MeshShader<Instance>,
         air: &MaterialBinding,
     ) -> Result<Vec<MaterialMesh<Instance>>> {
@@ -282,13 +298,16 @@ impl Shader {
             let material = surface.material;
             material.validate()?;
             let mut light_index = 0;
-            if !suns.is_empty()
+            if suns.len() > 0
                 && (material.reflection != [0.0; 3]
                     || material.transmission != [0.0; 3]
                     || material.ambient != [0.0; 3])
             {
                 light_index = records.len();
-                records.push(plane_record(surface.local_to_parent.inverse()?, suns)?);
+                records.push(plane_record(
+                    surface.local_to_parent.inverse()?,
+                    suns.clone(),
+                )?);
             }
             let [real, imag] = projective_pair(surface.relative)?;
             let attributes = Instance {
