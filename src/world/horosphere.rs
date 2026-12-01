@@ -116,13 +116,12 @@ impl config::Horosphere {
                 "edges.width must be positive and representable in the shader"
             );
         }
-        let [x, y] = self.ground_offset;
         ensure!(
             self.rotation.into_iter().all(f64::is_finite),
             "rotation must be finite"
         );
-        let pose = Pose::identity().move_local(
-            [x, y, self.distance],
+        let pose = Pose::at_ground(self.ground_offset)?.move_local(
+            [0.0, 0.0, self.distance],
             self.rotation.map(f64::to_radians),
             1.0,
         )?;

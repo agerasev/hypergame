@@ -104,10 +104,9 @@ impl Minimap {
             .map(|h| (h.ground_offset, Symbol::Horosphere, Vec3::ONE));
         let landmarks = shells
             .chain(suns)
-            .map(|([x, y], symbol, color)| {
-                let anchor = Pose::identity().move_local([x, y, 0.0], [0.0; 3], 1.0)?;
+            .map(|(offset, symbol, color)| {
                 Ok(Landmark {
-                    anchor,
+                    anchor: Pose::at_ground(offset)?,
                     symbol,
                     color,
                 })

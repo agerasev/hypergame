@@ -12,6 +12,12 @@ impl Pose {
         Self(Isometry::identity())
     }
 
+    /// Place a frame at Fermi coordinates in curvature radii by walking along X
+    /// and then along the transported Y axis. Local +Z stays upright.
+    pub(crate) fn at_ground([x, y]: [f64; 2]) -> Result<Self> {
+        Self::identity().move_local([x, y, 0.0], [0.0; 3], 1.0)
+    }
+
     fn checked(map: Isometry) -> Result<Self> {
         let origin = map.apply_vector([1.0, 0.0, 0.0, 0.0].into());
         ensure!(

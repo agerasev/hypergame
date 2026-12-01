@@ -272,10 +272,8 @@ pub fn world(
     let mut suns = Vec::with_capacity(config.suns.len());
     let mut biomes = Vec::with_capacity(config.suns.len());
     for source in &config.suns {
-        let noon = Hyperboloid3::shift_x(source.ground_offset[0])
-            .chain(Hyperboloid3::shift_y(source.ground_offset[1]));
-        let pose = Pose::from_isometry(noon.chain(Hyperboloid3::shift_z(source.distance)))?;
-        let noon = Pose::from_isometry(noon)?;
+        let noon = Pose::at_ground(source.ground_offset)?;
+        let pose = noon.move_local([0.0, 0.0, source.distance], [0.0; 3], 1.0)?;
         biomes.push((noon, source.night_radius, source.vegetation));
         planes.push(Object {
             shape: InfinitePlane,

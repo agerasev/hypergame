@@ -36,12 +36,8 @@ pub(crate) struct ObserverCoordinates {
 impl Walker {
     pub(crate) fn new(observer: Observer) -> Result<Self> {
         observer.validate()?;
-        let [x, y] = observer.spawn_ground;
-        let ground = Pose::identity().move_local(
-            [x, y, 0.0],
-            [0.0, 0.0, observer.yaw_degrees.to_radians()],
-            1.0,
-        )?;
+        let yaw = Pose::from_isometry(Hyperboloid3::rotate_z(observer.yaw_degrees.to_radians()))?;
+        let ground = Pose::at_ground(observer.spawn_ground)?.chain(&yaw)?;
         Ok(Self {
             observer,
             ground,
