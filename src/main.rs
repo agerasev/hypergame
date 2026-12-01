@@ -21,11 +21,13 @@ mod input;
 mod pose;
 mod projection;
 mod readout;
+mod smoke;
 mod walker;
 mod world;
 
 use config::{Config, observer::View};
 use projection::minimap::{self, Minimap};
+use smoke::SmokeRun;
 use walker::{PoseChange, Walker};
 
 fn load_config(path: &Path) -> Result<(Config, world::Patch)> {
@@ -131,7 +133,7 @@ async fn run(
     path: PathBuf,
     config: Config,
     patch: world::Patch,
-    smoke: bool,
+    mut smoke: Option<SmokeRun>,
 ) -> Result<()> {
     let mut input = input::Input::new(&window);
     let graphics = window.graphics().clone();
@@ -150,15 +152,12 @@ async fn run(
     let mut previous = Instant::now();
     let mut readout = readout::FrameReadout::new(previous);
     let mut blocked = false;
-    let mut smoke_frames = 0;
-    let mut smoke_resized = false;
-    let mut smoke_jumped = false;
 
     let mut presented = false;
     let mut paused = false;
     while let Some(focused) = input.read_focus() {
         // Wayland needs the initial buffer before it can grant keyboard focus.
-        if !smoke && presented && !focused {
+        if smoke.is_none() && presented && !focused {
             if !paused {
                 input.set_grabbed(&window, false)?;
                 raw.set_title("Hypergame | Paused");
@@ -167,7 +166,7 @@ async fn run(
             input.wait_for_focus_or_close().await;
             continue;
         }
-        let (actions, [mut strafe, mut forward]) = input.read();
+        let (actions, walk) = input.read();
         if actions.quit {
             break;
         }
@@ -189,17 +188,12 @@ async fn run(
             eprintln!("Unable to toggle mouse capture: {error}");
         }
         let old_view = game.view;
-        if actions.reload || (smoke && smoke_frames == 5) {
+        if actions.reload || smoke.as_ref().is_some_and(SmokeRun::requests_reload) {
             let before = game.walker;
             match game.reload(&library, &path) {
                 Ok(()) => {
-                    if smoke {
-                        ensure!(
-                            before.eye_pose()?.components()?
-                                == game.walker.eye_pose()?.components()?
-                                && before.velocity() == game.walker.velocity(),
-                            "reloading the smoke configuration changed the observer's pose or velocity"
-                        );
+                    if smoke.is_some() {
+                        SmokeRun::check_reload(&before, &game.walker)?;
                     }
                     eprintln!("Reloaded {}", path.display());
                     blocked = false;
@@ -208,43 +202,27 @@ async fn run(
                         let _ = raw.request_inner_size(wgame::app::Size::new(w, h));
                     }
                 }
-                Err(error) if smoke => return Err(error),
+                Err(error) if smoke.is_some() => return Err(error),
                 Err(error) => eprintln!("Unable to reload {}: {error:#}", path.display()),
             }
             // Time spent reading the file and rebuilding the world is not a movement step.
             previous = Instant::now();
         }
         let view = game.view;
-        let dt = if smoke {
-            // Exercise a whole ballistic flight in the fixed smoke frame budget.
-            if smoke_frames >= 2 {
-                config.observer.flight_time() / 8.0
-            } else {
-                0.05
-            }
-        } else {
-            elapsed.min(view.max_frame_seconds)
+        let mut movement = Movement {
+            walk,
+            yaw: -view.look_sensitivity * actions.look.x / f64::from(size.0),
+            pitch: -view.look_sensitivity * actions.look.y / f64::from(size.1),
+            jump: actions.jump,
+            dt: elapsed.min(view.max_frame_seconds),
         };
-        let mut yaw = -view.look_sensitivity * actions.look.x / f64::from(size.0);
-        let mut pitch = -view.look_sensitivity * actions.look.y / f64::from(size.1);
-        let mut jump = actions.jump;
-        if smoke && smoke_frames == 1 {
-            strafe = 1.0;
-            forward = 1.0;
-            yaw = 0.12;
-            pitch = -0.15;
+        if let Some(smoke) = &smoke {
+            smoke.apply_movement(&mut movement);
         }
-        jump |= smoke && smoke_frames == 2;
-        match game.step(Movement {
-            walk: [strafe, forward],
-            yaw,
-            pitch,
-            jump,
-            dt,
-        }) {
+        match game.step(movement) {
             Ok(PoseChange::None) => {}
             Ok(_) => blocked = false,
-            Err(error) if smoke => return Err(error),
+            Err(error) if smoke.is_some() => return Err(error),
             Err(error) => {
                 if !blocked {
                     eprintln!("Camera movement stopped: {error:#}. Try moving back.");
@@ -262,7 +240,7 @@ async fn run(
         };
 
         let redraw = window.next_frame();
-        let frame = if presented && !smoke {
+        let frame = if presented && smoke.is_none() {
             // An obscured window may receive focus or close before it gets a redraw.
             match select(pin!(input.wait_for_focus_or_close()), pin!(redraw)).await {
                 Either::Left(_) => continue,
@@ -293,29 +271,16 @@ async fn run(
             raw.set_title(&title);
         }
 
-        if smoke {
-            smoke_frames += 1;
-            smoke_jumped |= game.walker.is_airborne();
-            if smoke_frames == 3 {
-                let _ = raw.request_inner_size(wgame::app::Size::new(480, 270));
-            }
-            smoke_resized |= size == (480, 270);
-            if smoke_frames == 16 {
-                ensure!(
-                    smoke_jumped == (config.observer.jump_height > 0.0)
-                        && !game.walker.is_airborne(),
-                    "unexpected jump state at the end of the smoke check"
-                );
-                ensure!(smoke_resized, "window resize was not observed");
-                eprintln!(
-                    "Rendered 16 frames with walking, looking, jump input, config reload and resize."
-                );
-                return Ok(());
-            }
+        if let Some(smoke) = &mut smoke
+            && smoke.after_present(raw, size, &game.walker)?
+        {
+            return Ok(());
         }
         presented = true;
     }
-    ensure!(!smoke, "window closed after {smoke_frames} smoke frames");
+    if let Some(smoke) = smoke {
+        return Err(smoke.closed_early());
+    }
     Ok(())
 }
 
@@ -343,11 +308,11 @@ fn main() -> Result<()> {
     }
     let path = path.context("missing required --config PATH; use --help")?;
     let (config, patch) = load_config(&path)?;
-    let window_config = WindowConfig::default().title("Hypergame").size(if smoke {
-        (320, 240)
-    } else {
-        config.view.window_size.into()
-    });
+    let smoke = smoke.then(|| SmokeRun::new(config.observer));
+    let size = smoke
+        .as_ref()
+        .map_or(config.view.window_size.into(), |_| SmokeRun::INITIAL_SIZE);
+    let window_config = WindowConfig::default().title("Hypergame").size(size);
     wgame::app::entry(async move || {
         wgame::within_window(window_config, async move |window| {
             run(window, path, config, patch, smoke).await
