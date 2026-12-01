@@ -5,6 +5,7 @@ use crate::{
     world::Material,
 };
 use anyhow::{Context, Result, ensure};
+use wgame::glam::DVec3;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Horosphere {
@@ -21,12 +22,45 @@ pub(crate) struct Horosphere {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PreparedHorosphere {
     shape: Horosphere,
+    interior_emission: [f32; 3],
+}
+
+/// One shell in this camera's frame. Surfaces and fog share the same chart height and cutoff.
+pub(crate) struct HorosphereView<'a> {
+    pub shape: &'a Horosphere,
     pub interior_emission: [f32; 3],
+    pub shell_to_eye: Pose,
+    pub chart_eye: DVec3,
+    pub axis: DVec3,
+    pub interior_in_range: bool,
 }
 
 impl PreparedHorosphere {
-    pub(crate) fn shape(&self) -> &Horosphere {
-        &self.shape
+    pub(crate) fn in_view(&self, view: Pose) -> Result<Option<HorosphereView<'_>>> {
+        let shape = &self.shape;
+        if shape.materials().iter().all(Option::is_none)
+            && (shape.fog.density == 0.0 || shape.interior_distance.is_none())
+        {
+            return Ok(None);
+        }
+        let shell_to_eye = view.chain(&shape.pose)?;
+        let [w, x, y, z] = shell_to_eye.inverse()?.apply_vector([1.0, 0.0, 0.0, 0.0]);
+        // h = 1/(W-Z). Use (W+Z)/(1+X²+Y²) on the +Z side to avoid cancellation.
+        let h = if z > 0.0 {
+            (w + z) / (1.0 + x * x + y * y)
+        } else {
+            1.0 / (w - z)
+        };
+        // The future null vector points toward the shell's ideal point in the eye frame.
+        let [_, ax, ay, az] = shell_to_eye.apply_vector([1.0, 0.0, 0.0, 1.0]);
+        Ok(Some(HorosphereView {
+            shape,
+            interior_emission: self.interior_emission,
+            shell_to_eye,
+            chart_eye: DVec3::new(x * h, y * h, h),
+            axis: DVec3::new(ax, ay, az).normalize(),
+            interior_in_range: shape.interior_distance.is_some_and(|d| h >= (-d).exp()),
+        }))
     }
 }
 
@@ -110,9 +144,13 @@ impl Horosphere {
             interior_emission: self.interior_emission(),
         }
     }
-    pub(crate) fn interior_visible(self, chart_height: f64) -> bool {
-        self.interior_distance
-            .is_some_and(|d| chart_height >= (-d).exp())
+    pub(crate) fn materials(&self) -> [Option<Material>; 4] {
+        [
+            self.faces.and_then(|f| f.exterior),
+            self.faces.and_then(|f| f.interior),
+            self.edges.and_then(|e| e.exterior),
+            self.edges.and_then(|e| e.interior),
+        ]
     }
 
     pub(crate) fn facet_radius(self) -> f64 {

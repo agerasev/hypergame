@@ -17,7 +17,7 @@ use super::{
     Pose, Shader,
     surfaces::{PlaneRecord, material_words},
 };
-use crate::world::{InfinitePlane, MAX_SUNS, horosphere::PreparedHorosphere};
+use crate::world::{InfinitePlane, MAX_SUNS, horosphere::HorosphereView};
 
 #[derive(Clone, Attribute)]
 pub(super) struct HorosphereInstance {
@@ -80,34 +80,19 @@ pub(super) fn config(shared_source: &str, display: &str, exterior_only: bool) ->
 impl Shader {
     pub(super) fn horospheres(
         &self,
-        horospheres: &[PreparedHorosphere],
+        horospheres: &[HorosphereView<'_>],
         view: Pose,
         air: &MaterialBinding,
     ) -> Result<BakedScene> {
         let mut scene = Scene::default();
-        for prepared in horospheres {
-            let horosphere = prepared.shape();
-            let materials = [
-                horosphere.faces.and_then(|f| f.exterior),
-                horosphere.faces.and_then(|f| f.interior),
-                horosphere.edges.and_then(|e| e.exterior),
-                horosphere.edges.and_then(|e| e.interior),
-            ];
-            if materials.iter().all(Option::is_none) {
-                continue;
-            }
+        for shell in horospheres {
+            let horosphere = shell.shape;
+            let materials = horosphere.materials();
             let opening_period = horosphere.faces.map_or(0, |f| f.opening_period);
-            let relative = view.chain(&horosphere.pose)?;
-            let [w, x, y, z] = relative.inverse()?.apply_vector([1.0, 0.0, 0.0, 0.0]);
-            // h=1/(W-Z); rationalize the subtraction on the +Z side.
-            let h = if z > 0.0 {
-                (w + z) / (1.0 + x * x + y * y)
-            } else {
-                1.0 / (w - z)
-            };
+            let [u, v, h] = shell.chart_eye.to_array();
             // Above the highest facet the eye can see only interior surfaces.
             let has_interior = materials[1].is_some() || materials[3].is_some();
-            let draw_interior = has_interior && horosphere.interior_visible(h);
+            let draw_interior = has_interior && shell.interior_in_range;
             let fill_openings =
                 has_interior && horosphere.interior_distance.is_some() && !draw_interior;
             let draw_exterior = (materials[0].is_some() || materials[2].is_some() || fill_openings)
@@ -115,11 +100,9 @@ impl Shader {
             if !draw_exterior && !draw_interior {
                 continue;
             }
-            let u = x * h;
-            let v = y * h;
             let spatial = |a: [f64; 4]| DVec3::new(a[1], a[2], a[3]);
-            let up = spatial(relative.apply_vector([1.0, 0.0, 0.0, 1.0])).normalize();
-            let right = spatial(relative.apply_vector([u, 1.0, 0.0, u]));
+            let up = shell.axis;
+            let right = spatial(shell.shell_to_eye.apply_vector([u, 1.0, 0.0, u]));
             let forward = up.cross(right).normalize();
             let right = forward.cross(up);
             let chart_to_eye = DMat3::from_cols(right, forward, up);
@@ -163,7 +146,7 @@ impl Shader {
             let edge_band = horosphere.edge_band();
             let uniform = ShellUniform {
                 planes: record,
-                opening: Vec3::from_array(prepared.interior_emission)
+                opening: Vec3::from_array(shell.interior_emission)
                     .extend(f32::from(fill_openings))
                     .to_array(),
                 materials: materials.map(|m| material_words(m.unwrap_or_default())),

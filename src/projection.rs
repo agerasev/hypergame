@@ -276,7 +276,12 @@ impl Drawing {
 
 pub(crate) fn prepare(objects: &Objects, camera: Pose, shader: &Shader) -> Result<Drawing> {
     let view = camera.inverse()?;
-    let fog = shader.air.fog.prepare(view, &objects.horospheres)?;
+    let shells = objects
+        .horospheres
+        .iter()
+        .filter_map(|shell| shell.in_view(view).transpose())
+        .collect::<Result<Vec<_>>>()?;
+    let fog = shader.air.fog.prepare(&shells)?;
     let atmosphere = shader.air.words(
         view,
         fog.as_ref().map_or(0, FogUpload::count),
@@ -320,8 +325,8 @@ pub(crate) fn prepare(objects: &Objects, camera: Pose, shader: &Shader) -> Resul
         }
         meshes.push(scene.bake());
     }
-    if !objects.horospheres.is_empty() {
-        meshes.push(shader.horospheres(&objects.horospheres, view, &air)?);
+    if !shells.is_empty() {
+        meshes.push(shader.horospheres(&shells, view, &air)?);
     }
     Ok(Drawing {
         fog,

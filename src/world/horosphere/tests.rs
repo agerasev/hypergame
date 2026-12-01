@@ -542,10 +542,30 @@ fn interior_fog_obeys_beer_lambert_through_openings_without_suns() -> Result<()>
             compare(render(vec![hall], moved, None, 0.8)?, mean);
         }
     }
-    // Enter through a missing face at d=0.5. A blue plane in front is clear.
-    // The one at d=1.5 receives exactly one curvature radius of attenuation.
     hall.edges = None;
     let mean = 0.75 * Vec3::X;
+    // Straddle the reference horoball's cutoff more closely than f32 resolves.
+    // The blue plane is one radius of travel past the tangent fog boundary.
+    let fog_only = Horosphere {
+        faces: None,
+        ..hall
+    };
+    let transmission = (-hall.fog.density).exp();
+    for (offset, doorway_color, fog_color) in [
+        (
+            -1e-9,
+            mean.lerp(Vec3::Z, transmission),
+            Vec3::Z * transmission,
+        ),
+        (1e-9, mean, Vec3::Z),
+    ] {
+        let distance = hall.interior_distance.unwrap() + offset;
+        let view = eye((-distance).exp(), PI)?;
+        let depth = distance + boundary.ln() + 1.0;
+        compare(render(vec![hall], view, Some(depth), 0.8)?, doorway_color);
+        // With no faces to occlude the plane, fog switching off is directly observable.
+        compare(render(vec![fog_only], view, Some(depth), 0.8)?, fog_color);
+    }
     // The fine-lattice analytic fallback also fills a distant shell whose
     // only authored surface is inside, even with volumetric fog turned off.
     let mut fine = hall;
@@ -558,6 +578,8 @@ fn interior_fog_obeys_beer_lambert_through_openings_without_suns() -> Result<()>
     compare(render(vec![fine], distant, Some(4.), 0.8)?, Vec3::ZERO);
     fine.interior_distance = None;
     compare(render(vec![fine], distant, Some(4.), 0.8)?, Vec3::Z);
+    // Enter through a missing face at d=0.5. A blue plane in front is clear.
+    // The one at d=1.5 receives exactly one curvature radius of attenuation.
     let outside = eye(boundary * (-0.5_f64).exp(), PI)?;
     compare(render(vec![hall], outside, Some(0.25), 1.)?, Vec3::Z);
     for density in [0., 0.15, 0.6, 1.5] {

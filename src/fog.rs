@@ -1,10 +1,10 @@
 //! Interior light scattering in horosphere volumes.
 use anyhow::{Result, ensure};
 use bytemuck::{Pod, Zeroable};
-use wgame::glam::{DVec3, Vec3};
+use wgame::glam::Vec3;
 use wgpu::util::DeviceExt;
 
-use crate::{pose::Pose, world::horosphere::PreparedHorosphere};
+use crate::world::horosphere::HorosphereView;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -54,39 +54,26 @@ impl FogVolumes {
         self.buffer.size() / size_of::<FogVolume>() as u64
     }
 
-    pub(crate) fn prepare(
-        &self,
-        view: Pose,
-        shells: &[PreparedHorosphere],
-    ) -> Result<Option<FogUpload>> {
+    pub(crate) fn prepare(&self, shells: &[HorosphereView<'_>]) -> Result<Option<FogUpload>> {
         let mut volumes = Vec::new();
-        for prepared in shells {
-            let shell = prepared.shape();
-            if shell.fog.density == 0.0 || shell.interior_distance.is_none() {
+        for shell in shells {
+            let fog = shell.shape.fog;
+            if fog.density == 0.0 || !shell.interior_in_range {
                 continue;
             }
-            // A future null vector gives the ideal direction and inverse chart
-            // height at the camera. The smooth horoball tangent to the facet
-            // centers stays inside every geodesic face, including at a doorway.
-            let relative = view.chain(&shell.pose)?;
-            let [_, x, y, z] = relative.apply_vector([1.0, 0.0, 0.0, 1.0]);
-            let axis = DVec3::new(x, y, z);
-            let scale = axis.length();
-            if !shell.interior_visible(scale.recip()) {
-                continue;
-            }
-            let height = (1.0 / (scale * shell.facet_radius())) as f32;
+            // Fog begins at the smooth horoball tangent to the facet centers.
+            let height = (shell.chart_eye.z / shell.shape.facet_radius()) as f32;
             ensure!(
-                height.is_finite() && height > 0.0,
+                shell.axis.is_finite() && height.is_finite() && height > 0.0,
                 "fog volume exceeds shader range"
             );
             volumes.push(FogVolume {
-                axis_height: (axis / scale).as_vec3().extend(height).to_array(),
-                emission_density: Vec3::from_array(prepared.interior_emission)
-                    .extend(shell.fog.density)
+                axis_height: shell.axis.as_vec3().extend(height).to_array(),
+                emission_density: Vec3::from_array(shell.interior_emission)
+                    .extend(fog.density)
                     .to_array(),
-                start_distance: shell.fog.start_distance,
-                transition_width: shell.fog.transition_width,
+                start_distance: fog.start_distance,
+                transition_width: fog.transition_width,
                 _padding: [0.; 2],
             });
         }
