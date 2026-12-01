@@ -181,6 +181,10 @@ impl Samples {
 }
 
 impl World {
+    pub(crate) fn center_tile(&self) -> Option<&TileId> {
+        self.center.as_ref()
+    }
+
     /// Place a finite mesh at a world pose. Its foot on Earth selects the
     /// streaming tile; the complete orientation and height are preserved.
     pub fn place_on_ground(&mut self, mut object: Object<Polygon>) -> Result<()> {
@@ -200,7 +204,7 @@ impl World {
     /// Rebuild the local patch only when the observer enters a new pentagon.
     pub fn objects_near(&mut self, eye: Pose) -> Result<&Objects> {
         let center = TileId::at(eye)?;
-        if self.center.as_ref() != Some(&center) {
+        if self.center_tile() != Some(&center) {
             let mut tiles = Vec::with_capacity(self.objects.tiles.len());
             let mut loaded = BTreeMap::new();
             for id in self.patch.tiles(&center) {

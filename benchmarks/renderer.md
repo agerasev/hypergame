@@ -40,3 +40,24 @@ The following comparison used the same Intel Arc GPU and frame timer. To reprodu
 The largest median improvement came at the doorway. Combining the passes changed the median there by 0.07 ms after the distant-fill change. The trial increased the inside-hall p95 from 18.67 to 20.41 ms, so the final shader retains the existing nearest-hit search. At 960 × 540 with the original constant-density fixture, six interleaved runs put the doorway medians between 1.87 and 1.90 ms for the first three builds.
 
 The raw data includes all six camera views. Each pair contains one run's median and p95 in milliseconds. [Per-run opening measurements](horosphere-openings.json)
+
+## Walking across tile boundaries with the minimap enabled
+
+The walker starts at ground coordinates `[0, -1.3]`, faces +Y, and walks forward to `[0, 2.7]` in 80 steps of 0.05 curvature radii each. That first traversal warms up the renderer. The next eight alternate backward and forward over the same ground, with the minimap rebuilt and drawn on every frame. A frame counts as a crossing when the world changes the center tile of its loaded patch.
+
+Preparation measures elapsed time in the game's movement step, including tile loading, scene preparation and the minimap rebuild. Full frame time starts at the same instant and ends when the GPU finishes drawing the scene and minimap to the offscreen target. Presentation and readback are excluded.
+
+Five sequential release runs on 1 December 2026 used the Intel Arc integrated GPU (Meteor Lake), Vulkan, Mesa 23.2.1 and the 960 × 540 benchmark scene. Each timing is the median of the five corresponding run statistics, in milliseconds.
+
+| Walking frame | Frames per run | Preparation median | Preparation p95 | Full frame median | Full frame p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Within one tile | 616 | 0.175 | 0.335 | 1.292 | 6.089 |
+| Crossing a boundary | 24 | 4.531 | 7.121 | 6.781 | 14.035 |
+
+Crossings added about 5.5 ms to the median full frame on this route. The median preparation time alone rose by about 4.4 ms.
+
+```sh
+WGPU_BACKEND=vulkan cargo test --release --locked walking_frame_times -- --ignored --nocapture --test-threads=1
+```
+
+Set `HYPERGAME_BENCH_CONFIG` to compare another scene or resolution. The benchmark fixes the spawn coordinates, yaw, walk speed and minimap visibility so that each run follows the same route.

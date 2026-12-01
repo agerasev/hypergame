@@ -126,6 +126,15 @@ impl Game {
         *self = Self::new(library, &config, patch, Some(self.walker))?;
         Ok(())
     }
+
+    fn draw(&self, target: &mut impl Target, camera: &Camera) -> Result<()> {
+        target.clear(color::BLACK);
+        self.drawing.draw(target, camera);
+        if let Some((_, map)) = &self.minimap {
+            minimap::draw(target, camera, map, self.view.minimap_scale)?;
+        }
+        Ok(())
+    }
 }
 
 async fn run(
@@ -261,11 +270,7 @@ async fn run(
             );
             camera_params = params;
         }
-        frame.clear(color::BLACK);
-        game.drawing.draw(&mut frame, &camera);
-        if let Some((_, map)) = &game.minimap {
-            minimap::draw(&mut frame, &camera, map, view.minimap_scale)?;
-        }
+        game.draw(&mut frame, &camera)?;
         frame.present();
         if let Some(title) = readout.title(Instant::now(), &game.walker) {
             raw.set_title(&title);
