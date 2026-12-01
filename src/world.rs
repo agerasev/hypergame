@@ -96,6 +96,7 @@ pub struct World {
     patch: Patch,
     stars: StarField,
     center: Option<TileId>,
+    active_offsets: Vec<usize>,
     loaded: BTreeMap<TileId, usize>,
     placed: BTreeMap<TileId, Vec<Object<Polygon>>>,
     plants: Vec<PlantModel>,
@@ -201,22 +202,32 @@ impl World {
         Ok(())
     }
 
-    /// Rebuild the local patch only when the observer enters a new pentagon.
+    /// Load whole tiles that intersect the observer's ground-distance disk.
     pub fn objects_near(&mut self, eye: Pose) -> Result<&Objects> {
-        let center = TileId::at(eye)?;
-        if self.center_tile() != Some(&center) {
+        let (center, foot) = TileId::locate(eye)?;
+        let nearby = self.patch.tiles_near(foot);
+        if self.center_tile() != Some(&center)
+            || !nearby
+                .clone()
+                .map(|(index, _)| index)
+                .eq(self.active_offsets.iter().copied())
+        {
             let mut tiles = Vec::with_capacity(self.objects.tiles.len());
             let mut loaded = BTreeMap::new();
-            for id in self.patch.tiles(&center) {
+            let mut active_offsets = Vec::with_capacity(self.active_offsets.len());
+            for (index, offset) in nearby {
+                let id = center.compose(offset);
                 let tile = match self.loaded.get(&id) {
                     Some(&index) => Rc::clone(&self.objects.tiles[index]),
                     None => Rc::new(self.load_tile(&id)?),
                 };
                 loaded.insert(id, tiles.len());
                 tiles.push(tile);
+                active_offsets.push(index);
             }
             self.objects.tiles = tiles;
             self.loaded = loaded;
+            self.active_offsets = active_offsets;
             self.center = Some(center);
         }
         Ok(&self.objects)
@@ -312,6 +323,7 @@ pub fn world(
             ..Objects::default()
         },
         center: None,
+        active_offsets: Vec::new(),
         loaded: BTreeMap::new(),
         placed: BTreeMap::new(),
         patch,
@@ -340,7 +352,7 @@ mod tests {
         let mut config = Config::load(crate::config::test_world_path())?;
         config.suns.clear();
         config.stars.density = 2.0;
-        config.earth.grid.view_radius = 1.0;
+        config.earth.grid.view_radius = 0.25;
         let patch = Patch::new(&config.earth.grid, config.max_sites_per_tile())?;
         let shape = mesh(
             &library,
@@ -367,15 +379,24 @@ mod tests {
         let loaded = |world: &World, id: &TileId| Rc::clone(&world.objects.tiles[world.loaded[id]]);
         world.objects_near(Pose::identity())?;
         let origin_tile = loaded(&world, &origin);
+        assert!(!world.loaded.contains_key(&id));
+        world.objects_near(Pose::at_ground([0.45, 0.0])?)?;
+        assert_eq!(world.center_tile(), Some(&origin));
         let first = loaded(&world, &id);
         assert!(!first.planes.is_empty());
-        world.objects_near(frame)?;
+        world.objects_near(Pose::at_ground([0.7, 0.0])?)?;
+        assert_eq!(world.center_tile(), Some(&id));
         assert!(Rc::ptr_eq(&first, &loaded(&world, &id)));
         world.place_on_ground(object(poses[1]))?;
         assert!(Rc::ptr_eq(&origin_tile, &loaded(&world, &origin)));
         assert_eq!(first.meshes.len(), 1);
         assert_eq!(loaded(&world, &id).meshes.len(), 2);
 
+        world.objects_near(Pose::at_ground([0.45, 0.0])?)?;
+        assert_eq!(loaded(&world, &id).meshes.len(), 2);
+        world.objects_near(Pose::at_ground([0.30, 0.0])?)?;
+        assert_eq!(world.center_tile(), Some(&origin));
+        assert!(!world.loaded.contains_key(&id));
         world.objects_near(Pose::from_isometry(Hyperboloid3::shift_y(-6.0))?)?;
         assert!(!world.loaded.contains_key(&id));
         world.objects_near(frame)?;

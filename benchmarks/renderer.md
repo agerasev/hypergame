@@ -47,7 +47,7 @@ The walker starts at ground coordinates `[0, -1.3]`, faces +Y, and walks forward
 
 Preparation measures elapsed time in the game's movement step, including tile loading, scene preparation and the minimap rebuild. Full frame time starts at the same instant and ends when the GPU finishes drawing the scene and minimap to the offscreen target. Presentation and readback are excluded.
 
-Five sequential release runs on 1 December 2026 used the Intel Arc integrated GPU (Meteor Lake), Vulkan, Mesa 23.2.1 and the 960 × 540 benchmark scene. Each timing is the median of the five corresponding run statistics, in milliseconds.
+Five sequential release runs on 1 December 2026 used the Intel Arc integrated GPU (Meteor Lake), Vulkan, Mesa 23.2.1 and the 960 × 540 benchmark scene. This baseline predates distance-based tile loading. It updated the loaded set only on a crossing. With `earth.grid.view_radius` measured from the walker's feet, either group can include frames that load tiles. Each timing is the median of the five corresponding run statistics, in milliseconds.
 
 | Walking frame | Frames per run | Preparation median | Preparation p95 | Full frame median | Full frame p95 |
 | --- | ---: | ---: | ---: | ---: | ---: |

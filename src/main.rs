@@ -94,7 +94,7 @@ impl Game {
         walker: &Walker,
     ) -> Result<projection::Drawing> {
         let eye = walker.eye_pose()?;
-        projection::prepare(world.objects_near(eye)?, eye, shader)
+        projection::prepare(world.objects_near(walker.ground_pose())?, eye, shader)
     }
 
     fn step(&mut self, movement: Movement) -> Result<PoseChange> {

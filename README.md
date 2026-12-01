@@ -184,12 +184,12 @@ sectors near its species' Gaussian ring and corrects for the exact density
 at each root. Each species has separate seeded sequences for night and for
 each Sun. [Vegetation sampler](src/world/ecology.rs)
 
-Crossing a tile boundary updates the loaded ground objects. The game keeps every
-tile that could come within `earth.grid.view_radius` of the observer's feet anywhere in
-the current pentagon. At `1.5R` this takes 41 tiles, including the current one.
-At `1.0R` the current pentagon and its five edge and five corner neighbors
-suffice. Each tile has a stable address and seed, so returning
-by a different route restores the same plants. [Pentagonal grid](src/world/ground_cells.rs)
+`earth.grid.view_radius` sets the ground distance from the observer's feet to
+the nearest point of a tile, in curvature radii. When a tile comes within
+that distance, its plants, placed meshes and stars all load together. They
+unload together when the entire tile is outside the radius. Walking within
+one tile can bring another into range. Each tile has a stable address and seed,
+so returning by a different route restores the same plants. [Pentagonal grid](src/world/ground_cells.rs)
 
 To place a building, rock, or other finite mesh on Earth, pass its
 `Object<Polygon>` to `World::place_on_ground` with a world-space pose, or
@@ -227,8 +227,8 @@ air along the sightline.
 
 `stars.density` sets the mean count per `R²` everywhere on Earth. Each tile's
 address and seed reproduce its stars on a return visit. Stars and vegetation
-load and unload together under `earth.grid.view_radius`. Each tile batches its
-stars in the plane pass. A visible star can disappear when its tile unloads.
+load and unload together with their tile. Each tile batches its stars in
+the plane pass.
 [Star field](src/world/stars.rs)
 
 ## Scattered daylight

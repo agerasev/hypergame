@@ -7,7 +7,7 @@ material.ambient = [0.23, 0.48, 0.1]
 material.reflection = [0.23, 0.48, 0.1]
 
 [earth.grid]
-view_radius = 1.5  # Intrinsic radius around the observer, in curvature radii.
+view_radius = 1.5  # Load a whole tile when its nearest point is within this ground distance, in R.
 # Maximum candidate sites in the loaded patch, counting all plant species
 # and stars. Each loaded pentagon counts for at least one site.
 max_patch_sites = 1_048_576

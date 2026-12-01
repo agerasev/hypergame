@@ -120,12 +120,17 @@ impl TileId {
     }
 
     pub(crate) fn at(eye: Pose) -> Result<Self> {
+        Ok(Self::locate(eye)?.0)
+    }
+
+    /// Return the home tile and the observer's ground foot in that tile's reflection frame.
+    pub(in crate::world) fn locate(eye: Pose) -> Result<(Self, [f64; 4])> {
         let mut tile = Self::default();
         let mut relative = eye;
         let support = inradius().tanh();
         let world_w = eye.apply_vector([1.0, 0.0, 0.0, 0.0])[0];
         loop {
-            let [w, x, y, _] = relative.apply_vector([1.0, 0.0, 0.0, 0.0]);
+            let [w, x, y, z] = relative.apply_vector([1.0, 0.0, 0.0, 0.0]);
             ensure!(w.is_finite() && w > 0.0, "eye exceeds ground tiling range");
             // Orthogonal projection onto Earth rescales (w,x,y) equally. Thus
             // these Klein coordinates depend only on the point under the eye.
@@ -148,7 +153,11 @@ impl TileId {
                 }
             }
             let Some(index) = outside else {
-                return Ok(tile);
+                let cosh_height = z.hypot(1.0);
+                return Ok((
+                    tile,
+                    [w / cosh_height, x / cosh_height, y / cosh_height, 0.0],
+                ));
             };
             // Reflect the relative *pose*, keeping local precision even when the
             // eye and its tile are far from the origin in world coordinates.

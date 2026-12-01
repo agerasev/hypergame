@@ -93,10 +93,26 @@ impl Pentagon {
     }
 }
 
-/// Relative tiles touching the closed radius-neighborhood of a home pentagon.
-/// The same finite list works at every home tile by symmetry.
+struct CandidateTile {
+    offset: TileId,
+    normals: [Vector; 5],
+}
+
+impl CandidateTile {
+    fn within_radius(&self, foot: Vector, sinh_radius_squared: f64) -> bool {
+        // A positive side projection is sinh(distance to its supporting line).
+        // At a right-angle corner, the two outward normals are orthonormal,
+        // so their squared projections add to sinh²(distance to the vertex).
+        // The closest point is in the tile, on a side, or at such a corner.
+        let gaps = self.normals.map(|n| dot(n, foot).max(0.0).powi(2));
+        (0..5).all(|i| gaps[i] + gaps[(i + 1) % 5] <= sinh_radius_squared)
+    }
+}
+
+/// All possible tiles for one home tile, filtered by the current ground foot.
 pub(crate) struct Patch {
-    offsets: Vec<TileId>,
+    candidates: Vec<CandidateTile>,
+    sinh_radius_squared: f64,
 }
 
 impl Patch {
@@ -125,34 +141,51 @@ impl Patch {
         let cosh_limit = radius.cosh();
         let sinh_limit = radius.sinh();
         let max_center = (radius + 2.0 * tile::circumradius()).cosh();
-        let mut offsets = vec![TileId::default()];
+        let mut candidates = vec![CandidateTile {
+            offset: TileId::default(),
+            normals: home.normals,
+        }];
         let mut seen = BTreeSet::from([TileId::default()]);
         let mut i = 0;
         // The inflated pentagon is convex. Every intersecting tile is
         // reachable inside it by crossing sides, also at four-tile corners.
-        while i < offsets.len() {
+        while i < candidates.len() {
             for side in 0..5 {
-                let next = offsets[i].neighbor(side);
+                let next = candidates[i].offset.neighbor(side);
                 if !seen.insert(next.clone()) {
                     continue;
                 }
                 let frame = next.frame()?;
                 let center = frame.apply_vector([1.0, 0.0, 0.0, 0.0]);
-                if center[0] <= max_center * (1.0 + 128.0 * f64::EPSILON)
-                    && (center[0] <= cosh_limit
-                        || home.within(&home.placed(frame), cosh_limit, sinh_limit))
-                {
-                    check_budget((offsets.len() + 1) as f64)?;
-                    offsets.push(next);
+                if center[0] > max_center * (1.0 + 128.0 * f64::EPSILON) {
+                    continue;
+                }
+                let tile = home.placed(frame);
+                if center[0] <= cosh_limit || home.within(&tile, cosh_limit, sinh_limit) {
+                    check_budget((candidates.len() + 1) as f64)?;
+                    candidates.push(CandidateTile {
+                        offset: next,
+                        normals: tile.normals,
+                    });
                 }
             }
             i += 1;
         }
-        Ok(Self { offsets })
+        Ok(Self {
+            candidates,
+            sinh_radius_squared: (sinh_limit + 128.0 * f64::EPSILON * cosh_limit).powi(2),
+        })
     }
 
-    pub(super) fn tiles<'a>(&'a self, center: &'a TileId) -> impl Iterator<Item = TileId> + 'a {
-        self.offsets.iter().map(|offset| center.compose(offset))
+    pub(super) fn tiles_near(
+        &self,
+        foot: Vector,
+    ) -> impl Iterator<Item = (usize, &TileId)> + Clone {
+        self.candidates
+            .iter()
+            .enumerate()
+            .filter(move |(_, tile)| tile.within_radius(foot, self.sinh_radius_squared))
+            .map(|(index, tile)| (index, &tile.offset))
     }
 }
 
@@ -172,7 +205,11 @@ mod tests {
     fn first_ring_includes_all_edge_and_corner_neighbors() -> Result<()> {
         let origin = TileId::default();
         let patch = Patch::new(&grid(1.0, 11), 0)?;
-        let actual: BTreeSet<_> = patch.tiles(&origin).collect();
+        let actual: BTreeSet<_> = patch
+            .candidates
+            .iter()
+            .map(|tile| tile.offset.clone())
+            .collect();
         let mut expected = BTreeSet::from([origin.clone()]);
         for side in 0..5 {
             let edge = origin.neighbor(side);
@@ -189,9 +226,13 @@ mod tests {
     fn neighborhood_covers_travel_from_sides_and_corners_of_moved_tile() -> Result<()> {
         let home = TileId::default().neighbor(0).neighbor(2).neighbor(4);
         let patch = Patch::new(&grid(1.5, 10_000), 3)?;
-        let tiles: BTreeSet<_> = patch.tiles(&home).collect();
+        let tiles: BTreeSet<_> = patch
+            .candidates
+            .iter()
+            .map(|tile| home.compose(&tile.offset))
+            .collect();
         let mut reached = BTreeSet::from([home.clone()]);
-        assert_eq!(tiles.len(), patch.offsets.len());
+        assert_eq!(tiles.len(), patch.candidates.len());
         let geometry = Space3::<f64, -1>::unit();
         for radius in [0.0, tile::inradius(), tile::circumradius()] {
             for j in 0..5 {
@@ -217,6 +258,56 @@ mod tests {
             }
         }
         assert_eq!(reached, tiles);
+        Ok(())
+    }
+
+    #[test]
+    fn disk_reaches_tile_sides_and_corners_before_crossing_the_home_boundary() -> Result<()> {
+        let radius = 0.25;
+        let patch = Patch::new(&grid(radius, 100), 0)?;
+        let space = Space3::<f64, -1>::unit();
+        let active = |eye| -> Result<_> {
+            let (home, foot) = TileId::locate(eye)?;
+            let ids: BTreeSet<_> = patch
+                .tiles_near(foot)
+                .map(|(_, offset)| home.compose(offset))
+                .collect();
+            Ok((home, ids))
+        };
+        for home in [
+            TileId::default(),
+            TileId::default().neighbor(2).neighbor(4).neighbor(1),
+        ] {
+            let frame = home.frame()?;
+            let neighbor = home.neighbor(0);
+            for (angle, distance, target) in [
+                (0.0_f64, tile::inradius(), neighbor.clone()),
+                (-PI / 5.0, tile::circumradius(), neighbor.neighbor(1)),
+            ] {
+                for (delta, included) in [(-1e-6, false), (0.0, true), (1e-6, true)] {
+                    let step = space
+                        .translation(
+                            [angle.cos(), angle.sin(), 0.0].into(),
+                            distance - radius + delta,
+                        )
+                        .unwrap();
+                    let position = frame.chain(&Pose::from_isometry(step)?)?;
+                    let (owner, ids) = active(position)?;
+                    assert_eq!(owner, home);
+                    assert_eq!(ids.contains(&target), included);
+                    assert_eq!(
+                        active(position.move_local([0.0, 0.0, 0.5], [0.2, 0.4, -0.7], 1.0)?)?.1,
+                        ids
+                    );
+                }
+            }
+            for (delta, owner) in [(-1e-6, &home), (1e-6, &neighbor)] {
+                let position = frame.chain(&Pose::at_ground([tile::inradius() + delta, 0.0])?)?;
+                let (actual_owner, ids) = active(position)?;
+                assert_eq!(&actual_owner, owner);
+                assert_eq!(ids, BTreeSet::from([home.clone(), neighbor.clone()]));
+            }
+        }
         Ok(())
     }
 
