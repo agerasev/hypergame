@@ -17,6 +17,14 @@ pub(crate) struct Walker {
     velocity: [f64; 3],
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PoseChange {
+    None,
+    EyeOnly,
+    /// Walking or yaw changed the ground frame and the eye attached to it.
+    Ground,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ObserverCoordinates {
     /// Fermi ground coordinates in spawn order, followed by eye height, in curvature radii.
@@ -95,7 +103,7 @@ impl Walker {
     }
 
     /// Horizontal axes are fractions of full walking speed. Look deltas are
-    /// radians, and jump is a fresh press. Returns whether the eye pose changed.
+    /// radians, and jump is a fresh press.
     pub(crate) fn step(
         &mut self,
         strafe: f64,
@@ -104,7 +112,7 @@ impl Walker {
         pitch: f64,
         jump: bool,
         dt: f64,
-    ) -> Result<bool> {
+    ) -> Result<PoseChange> {
         ensure!(
             [strafe, forward, yaw, pitch, dt]
                 .into_iter()
@@ -172,8 +180,13 @@ impl Walker {
             velocity.into_iter().all(f64::is_finite),
             "observer velocity exceeds f64 range"
         );
-        let moved =
-            distance > 0.0 || yaw != 0.0 || pitch != self.pitch || altitude != self.altitude;
+        let change = if distance > 0.0 || yaw != 0.0 {
+            PoseChange::Ground
+        } else if pitch != self.pitch || altitude != self.altitude {
+            PoseChange::EyeOnly
+        } else {
+            PoseChange::None
+        };
         *self = Self {
             ground,
             pitch,
@@ -181,7 +194,7 @@ impl Walker {
             velocity,
             ..*self
         };
-        Ok(moved)
+        Ok(change)
     }
 }
 
@@ -353,7 +366,10 @@ mod tests {
     fn ground_velocity_is_relative_to_final_heading_and_clears_on_release() -> Result<()> {
         let settings = observer(0.0);
         let mut walker = Walker::new(settings)?;
-        walker.step(1.0, 1.0, 0.0, 0.0, false, 0.5)?;
+        assert_eq!(
+            walker.step(1.0, 1.0, 0.0, 0.0, false, 0.5)?,
+            PoseChange::Ground
+        );
         let [right, forward, up] = walker.velocity();
         let speed = settings.walk_speed / 2.0_f64.sqrt();
         close(right, speed);
@@ -363,7 +379,10 @@ mod tests {
         let [right, forward, _] = walker.velocity();
         close(right, 0.5 * settings.walk_speed);
         close(forward, 0.0);
-        assert!(!walker.step(0.0, 0.0, 0.0, 0.0, false, 0.5)?);
+        assert_eq!(
+            walker.step(0.0, 0.0, 0.0, 0.0, false, 0.5)?,
+            PoseChange::None
+        );
         assert_eq!(walker.velocity(), [0.0; 3]);
         Ok(())
     }
@@ -432,7 +451,10 @@ mod tests {
         restored.step(0.0, 0.0, 0.0, 0.0, false, 2.0 * quarter)?;
         assert!(!restored.is_airborne());
         close(restored.velocity()[2], 0.0);
-        assert!(!restored.step(0.0, 0.0, 0.0, 0.0, true, quarter)?);
+        assert_eq!(
+            restored.step(0.0, 0.0, 0.0, 0.0, true, quarter)?,
+            PoseChange::None
+        );
         Ok(())
     }
 
@@ -442,7 +464,10 @@ mod tests {
         let launch_speed = (2.0 * settings.gravity * settings.jump_height).sqrt();
         let flight_time = 2.0 * launch_speed / settings.gravity;
         let mut walker = Walker::new(settings)?;
-        assert!(!walker.step(0.0, 0.0, 0.0, 0.0, false, 0.1)?);
+        assert_eq!(
+            walker.step(0.0, 0.0, 0.0, 0.0, false, 0.1)?,
+            PoseChange::None
+        );
         walker.step(0.0, 1.0, 0.0, 0.0, true, flight_time / 4.0)?;
         let t = flight_time / 4.0;
         close(
@@ -456,12 +481,24 @@ mod tests {
             walker.ground.apply_vector(ORIGIN)[0].acosh(),
             settings.walk_speed * flight_time / 2.0,
         );
-        assert!(walker.step(0.0, 0.0, 0.0, 0.0, false, flight_time)?);
+        assert_eq!(
+            walker.step(0.0, 0.0, 0.0, 0.0, false, flight_time)?,
+            PoseChange::EyeOnly
+        );
         close(height(walker)?, settings.height);
-        assert!(!walker.step(0.0, 0.0, 0.0, 0.0, false, 1.0)?);
-        assert!(walker.step(0.0, 0.0, 0.0, 0.0, true, 0.01)?);
+        assert_eq!(
+            walker.step(0.0, 0.0, 0.0, 0.0, false, 1.0)?,
+            PoseChange::None
+        );
+        assert_eq!(
+            walker.step(0.0, 0.0, 0.0, 0.0, true, 0.01)?,
+            PoseChange::EyeOnly
+        );
         assert!(height(walker)? > settings.height);
-        assert!(walker.step(0.0, 0.0, 0.0, 0.0, false, f64::MAX)?);
+        assert_eq!(
+            walker.step(0.0, 0.0, 0.0, 0.0, false, f64::MAX)?,
+            PoseChange::EyeOnly
+        );
         assert_eq!(walker.eye_height(), settings.height);
         assert!(!walker.is_airborne());
 
@@ -469,7 +506,10 @@ mod tests {
             jump_height: 0.0,
             ..settings
         })?;
-        assert!(!grounded.step(0.0, 0.0, 0.0, 0.0, true, 0.0)?);
+        assert_eq!(
+            grounded.step(0.0, 0.0, 0.0, 0.0, true, 0.0)?,
+            PoseChange::None
+        );
         assert!(!grounded.is_airborne());
         close(height(grounded)?, settings.height);
         Ok(())

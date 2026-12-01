@@ -26,7 +26,7 @@ mod world;
 
 use config::{Config, observer::View};
 use projection::minimap::{self, Minimap};
-use walker::Walker;
+use walker::{PoseChange, Walker};
 
 fn load_config(path: &Path) -> Result<(Config, world::Patch)> {
     let config = Config::load(path)?;
@@ -38,10 +38,18 @@ fn load_config(path: &Path) -> Result<(Config, world::Patch)> {
 struct Game {
     world: world::World,
     shader: projection::Shader,
-    minimap: Option<Minimap>,
-    drawing: (projection::Drawing, Option<BakedScene>),
+    minimap: Option<(Minimap, BakedScene)>,
+    drawing: projection::Drawing,
     walker: Walker,
     view: View,
+}
+
+struct Movement {
+    walk: [f64; 2],
+    yaw: f64,
+    pitch: f64,
+    jump: bool,
+    dt: f64,
 }
 
 impl Game {
@@ -58,12 +66,16 @@ impl Game {
         let mut world = world::world(library, config, patch, [])?;
         let shader =
             projection::shader(library, &world.suns, world.ambient, Some(world.atmosphere))?;
+        let drawing = Self::drawing_at(&mut world, &shader, &walker)?;
         let minimap = config
             .view
             .show_minimap
-            .then(|| Minimap::new(library, config))
+            .then(|| -> Result<_> {
+                let map = Minimap::new(library, config)?;
+                let scene = map.prepare(walker.ground_pose(), &shader)?;
+                Ok((map, scene))
+            })
             .transpose()?;
-        let drawing = Self::drawing_at(&mut world, &shader, minimap.as_ref(), &walker)?;
         Ok(Self {
             world,
             shader,
@@ -77,15 +89,34 @@ impl Game {
     fn drawing_at(
         world: &mut world::World,
         shader: &projection::Shader,
-        minimap: Option<&Minimap>,
         walker: &Walker,
-    ) -> Result<(projection::Drawing, Option<BakedScene>)> {
+    ) -> Result<projection::Drawing> {
         let eye = walker.eye_pose()?;
-        let scene = projection::prepare(world.objects_near(eye)?, eye, shader)?;
-        let map = minimap
-            .map(|map| map.prepare(walker.ground_pose(), shader))
-            .transpose()?;
-        Ok((scene, map))
+        projection::prepare(world.objects_near(eye)?, eye, shader)
+    }
+
+    fn step(&mut self, movement: Movement) -> Result<PoseChange> {
+        let mut next = self.walker;
+        let [strafe, forward] = movement.walk;
+        let change = next.step(
+            strafe,
+            forward,
+            movement.yaw,
+            movement.pitch,
+            movement.jump,
+            movement.dt,
+        )?;
+        if change != PoseChange::None {
+            let drawing = Self::drawing_at(&mut self.world, &self.shader, &next)?;
+            if change == PoseChange::Ground
+                && let Some((map, scene)) = &mut self.minimap
+            {
+                *scene = map.prepare(next.ground_pose(), &self.shader)?;
+            }
+            self.drawing = drawing;
+        }
+        self.walker = next;
+        Ok(change)
     }
 
     fn reload(&mut self, library: &Library, path: &Path) -> Result<()> {
@@ -204,26 +235,15 @@ async fn run(
             pitch = -0.15;
         }
         jump |= smoke && smoke_frames == 2;
-        let mut next = game.walker;
-        let update = (|| -> Result<_> {
-            if !next.step(strafe, forward, yaw, pitch, jump, dt)? {
-                return Ok(None);
-            }
-            Ok(Some(Game::drawing_at(
-                &mut game.world,
-                &game.shader,
-                game.minimap.as_ref(),
-                &next,
-            )?))
-        })();
-        match update {
-            Ok(drawing_update) => {
-                game.walker = next;
-                if let Some(scene) = drawing_update {
-                    game.drawing = scene;
-                    blocked = false;
-                }
-            }
+        match game.step(Movement {
+            walk: [strafe, forward],
+            yaw,
+            pitch,
+            jump,
+            dt,
+        }) {
+            Ok(PoseChange::None) => {}
+            Ok(_) => blocked = false,
             Err(error) if smoke => return Err(error),
             Err(error) => {
                 if !blocked {
@@ -264,9 +284,8 @@ async fn run(
             camera_params = params;
         }
         frame.clear(color::BLACK);
-        let (scene, map) = &game.drawing;
-        scene.draw(&mut frame, &camera);
-        if let Some(map) = map {
+        game.drawing.draw(&mut frame, &camera);
+        if let Some((_, map)) = &game.minimap {
             minimap::draw(&mut frame, &camera, map, view.minimap_scale)?;
         }
         frame.present();

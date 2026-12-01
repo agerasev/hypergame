@@ -599,10 +599,65 @@ fn reload_applies_minimap_visibility_and_scale() -> Result<()> {
     config.view.show_minimap = !saved.show_minimap;
     config.view.minimap_scale = if saved.minimap_scale == 1.0 { 0.5 } else { 1.0 };
     let mut game = crate::Game::new(&library, &config, patch, None)?;
-    assert_eq!(game.drawing.1.is_some(), config.view.show_minimap);
+    assert_eq!(game.minimap.is_some(), config.view.show_minimap);
     game.reload(&library, &path)?;
-    assert_eq!(game.drawing.1.is_some(), saved.show_minimap);
+    assert_eq!(game.minimap.is_some(), saved.show_minimap);
     assert_eq!(game.view.minimap_scale, saved.minimap_scale);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a graphics adapter"]
+fn minimap_rebuilds_only_when_the_ground_pose_changes() -> Result<()> {
+    use crate::{Game, Movement};
+    use wgame::gfx::Scene;
+
+    let library = headless_library()?;
+    let (mut config, patch) = crate::load_config(std::path::Path::new("config.toml"))?;
+    config.view.show_minimap = true;
+    config.observer.pitch_degrees = 0.0;
+    config.observer.pitch_limit_degrees = 80.0;
+    config.observer.jump_height = 0.01;
+    config.observer.gravity = 1.0;
+    config.observer.walk_speed = 0.1;
+    let mut game = Game::new(&library, &config, patch, None)?;
+
+    let still = Movement {
+        walk: [0.0; 2],
+        yaw: 0.0,
+        pitch: 0.0,
+        jump: false,
+        dt: 0.05,
+    };
+    let mut check = |movement, rebuilt| -> Result<()> {
+        // An empty scene makes reuse observable even when a rebuild would draw identical pixels.
+        game.minimap.as_mut().unwrap().1 = Scene::default().bake();
+        game.step(movement)?;
+        assert_eq!(!game.minimap.as_ref().unwrap().1.is_empty(), rebuilt);
+        Ok(())
+    };
+    check(
+        Movement {
+            pitch: 0.2,
+            ..still
+        },
+        false,
+    )?;
+    check(
+        Movement {
+            jump: true,
+            ..still
+        },
+        false,
+    )?;
+    check(Movement { yaw: 0.1, ..still }, true)?;
+    check(
+        Movement {
+            walk: [0.0, 1.0],
+            ..still
+        },
+        true,
+    )?;
     Ok(())
 }
 
