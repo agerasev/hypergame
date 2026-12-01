@@ -1,0 +1,82 @@
+# One Sun and one shell for config, rendering, and reload tests.
+[earth]
+material.ambient = [0.2, 0.4, 0.1]
+material.reflection = [0.2, 0.4, 0.1]
+grid = { view_radius = 0.25, max_patch_sites = 1024 }
+
+[[suns]]
+ground_offset = [0, 0]
+distance = 1.5
+night_radius = 0.5
+disk_radiance = [1, 1, 1]
+surface_radiance = [2, 2, 2]
+scattering_radiance = [0.1, 0.2, 0.3]
+ambient = { color = [0.2, 0.2, 0.2], response_factor = 1, response_exponent = 1 }
+vegetation.pine = { peak_density = 1, peak_radius = 0, half_width = 1, peak_size = [0.5, 1] }
+
+[[horospheres]]
+ground_offset = [1, 0]
+distance = 0.5
+edge_length = 0.4
+faces.exterior.reflection = [1, 1, 1]
+
+[ambient]
+night = [0.01, 0.01, 0.01]
+
+[atmosphere]
+height = 0.3
+background = [0, 0, 0]
+
+[stars]
+density = 0
+seed = 1
+gap = [2, 3]
+colors = { start = [1, 0, 0], end = [0, 0, 1] }
+
+[observer]
+spawn_ground = [0, 0]
+yaw_degrees = 0
+pitch_degrees = 0
+pitch_limit_degrees = 80
+height = 0.1
+walk_speed = 0.1
+jump_height = 0.01
+gravity = 1
+
+[view]
+window_size = [320, 240]
+show_minimap = true
+minimap_scale = 1
+fov_degrees = 60
+min_fov_degrees = 30
+max_fov_degrees = 90
+near_distance = 0.005
+look_sensitivity = 1
+zoom_sensitivity = 0.01
+max_frame_seconds = 0.1
+
+[vegetation]
+seed = 2
+
+[vegetation.deciduous]
+height = 0.1
+bark = [1, 0, 0]
+foliage = [0, 1, 0]
+material = {}
+ecology = { night_density = 0, night_size = [0.5, 1] }
+
+[vegetation.pine]
+height = 0.1
+bark = [1, 0, 0]
+foliage = { lower = [0, 1, 0], middle = [0, 1, 0], upper = [0, 1, 0] }
+material = {}
+ecology = { night_density = 0, night_size = [0.5, 1] }
+
+[vegetation.grass]
+blades = 1
+blade_height = [0.01, 0.02]
+blade_width = 0.005
+spread_radius = 0.01
+colors = { root = [0, 1, 0], middle = [0, 1, 0], tip = [0, 1, 0] }
+material.transmission = [0.5, 0.5, 0.5]
+ecology = { night_density = 0, night_size = [0.5, 1] }

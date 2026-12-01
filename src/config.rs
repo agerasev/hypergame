@@ -249,10 +249,25 @@ impl Config {
 }
 
 #[cfg(test)]
+pub(crate) fn test_world_path() -> &'static Path {
+    Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/world.toml"
+    ))
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    const WORLD: &str = include_str!("../config.toml");
+    const WORLD: &str = include_str!("../tests/fixtures/world.toml");
+
+    #[test]
+    fn bundled_demo_loads() -> Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("config.toml");
+        crate::load_config(&path)?;
+        Ok(())
+    }
 
     #[test]
     fn shared_world_settings_enforce_required_fields() -> Result<()> {

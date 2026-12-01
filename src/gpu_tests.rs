@@ -2,7 +2,7 @@
 mod performance;
 
 use crate::{
-    config::{AmbientLight, SunAmbient},
+    config::{AmbientLight, SunAmbient, test_world_path},
     pose::Pose,
     projection::{self, Drawing},
     world::{self, InfinitePlane, Material, Object, Objects, Sun},
@@ -407,13 +407,11 @@ fn queued_tile_drawings_match_global_meshes_and_planes_from_each_camera() -> Res
 #[ignore = "requires a graphics adapter"]
 fn configured_sun_disk_and_reflected_sunlight_have_independent_colors() -> Result<()> {
     let library = headless_library()?;
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config.toml");
-    let mut config = crate::config::Config::load(&path)?;
+    let mut config = crate::config::Config::load(test_world_path())?;
     config.earth.material = Material {
         reflection: [1.0; 3],
         ..Material::default()
     };
-    config.suns.truncate(1);
     let sun = &mut config.suns[0];
     sun.ground_offset = [0.0; 2];
     sun.distance = 1.0;
@@ -462,10 +460,9 @@ fn minimap_matches_ground_light_and_keeps_landmarks_on_their_bearings() -> Resul
     use crate::{Walker, config::Config, projection::minimap};
 
     let library = headless_library()?;
-    let mut config = Config::load(std::path::Path::new("config.toml"))?;
+    let mut config = Config::load(test_world_path())?;
     config.observer.spawn_ground = [1.5, 0.0];
     config.observer.yaw_degrees = 0.0;
-    config.suns.truncate(1);
     config.suns[0].ground_offset = [1.5, 3.0_f64.ln()]; // disk radius 1/2, ahead
     config.suns[0].disk_radiance = [12.0, 0.4, 0.125];
     let sun_color = Vec3::new(1.0, 0.4 / 12.0, 0.125 / 12.0);
@@ -475,7 +472,6 @@ fn minimap_matches_ground_light_and_keeps_landmarks_on_their_bearings() -> Resul
     config.suns.push(dim_sun);
     // The red channel stays full when an outline-free red Sun blends into this ground.
     config.earth.material.emission = [1.0, 0.25, 0.0];
-    config.horospheres.truncate(1);
     config.horospheres[0].ground_offset = [13.5, 0.0]; // near the ideal boundary, right
     let mut overlapping_shell = config.horospheres[0].clone();
     overlapping_shell.ground_offset = config.suns[0].ground_offset;
@@ -593,14 +589,14 @@ fn minimap_matches_ground_light_and_keeps_landmarks_on_their_bearings() -> Resul
 #[ignore = "requires a graphics adapter"]
 fn reload_applies_minimap_visibility_and_scale() -> Result<()> {
     let library = headless_library()?;
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config.toml");
-    let (mut config, patch) = crate::load_config(&path)?;
+    let path = test_world_path();
+    let (mut config, patch) = crate::load_config(path)?;
     let saved = config.view;
     config.view.show_minimap = !saved.show_minimap;
     config.view.minimap_scale = if saved.minimap_scale == 1.0 { 0.5 } else { 1.0 };
     let mut game = crate::Game::new(&library, &config, patch, None)?;
     assert_eq!(game.minimap.is_some(), config.view.show_minimap);
-    game.reload(&library, &path)?;
+    game.reload(&library, path)?;
     assert_eq!(game.minimap.is_some(), saved.show_minimap);
     assert_eq!(game.view.minimap_scale, saved.minimap_scale);
     Ok(())
@@ -613,13 +609,7 @@ fn minimap_rebuilds_only_when_the_ground_pose_changes() -> Result<()> {
     use wgame::gfx::Scene;
 
     let library = headless_library()?;
-    let (mut config, patch) = crate::load_config(std::path::Path::new("config.toml"))?;
-    config.view.show_minimap = true;
-    config.observer.pitch_degrees = 0.0;
-    config.observer.pitch_limit_degrees = 80.0;
-    config.observer.jump_height = 0.01;
-    config.observer.gravity = 1.0;
-    config.observer.walk_speed = 0.1;
+    let (config, patch) = crate::load_config(test_world_path())?;
     let mut game = Game::new(&library, &config, patch, None)?;
 
     let still = Movement {

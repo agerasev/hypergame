@@ -331,12 +331,8 @@ mod tests {
     #[ignore = "requires a graphics adapter"]
     fn placed_ground_meshes_survive_streaming_and_only_replace_their_own_tile() -> Result<()> {
         let library = headless_library()?;
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config.toml");
-        let mut config = Config::load(&path)?;
+        let mut config = Config::load(crate::config::test_world_path())?;
         config.suns.clear();
-        config.vegetation.deciduous.ecology.night_density = 0.0;
-        config.vegetation.pine.ecology.night_density = 0.0;
-        config.vegetation.grass.ecology.night_density = 0.0;
         config.stars.density = 2.0;
         config.earth.grid.view_radius = 1.0;
         let patch = Patch::new(&config.earth.grid, config.max_sites_per_tile())?;
