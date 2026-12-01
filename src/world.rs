@@ -10,7 +10,7 @@ use wgame::{
 
 use crate::{
     atmosphere::Atmosphere,
-    config::{AmbientLight, Config, stars::StarField, vegetation::Vegetation},
+    config::{AmbientLight, Config, stars::StarField},
     pose::Pose,
 };
 
@@ -21,11 +21,11 @@ mod material;
 mod plants;
 mod stars;
 
-use ecology::{Biomes, Species};
+use ecology::Biomes;
 pub(crate) use ground_cells::Patch;
 use ground_cells::{RootSampler, TileId};
 pub(crate) use material::Material;
-use plants::Plants;
+use plants::PlantModel;
 
 #[derive(Clone, Copy)]
 pub struct Object<S> {
@@ -98,8 +98,8 @@ pub struct World {
     center: Option<TileId>,
     loaded: BTreeMap<TileId, usize>,
     placed: BTreeMap<TileId, Vec<Object<Polygon>>>,
-    plants: Plants,
-    vegetation: Vegetation,
+    plants: Vec<PlantModel>,
+    vegetation_seed: u64,
     biomes: Biomes,
     pub suns: Vec<Sun>,
     pub ambient: AmbientLight,
@@ -232,22 +232,26 @@ impl World {
     }
 
     fn plants_in_tile(&self, tile: &TileId, frame: Pose) -> Result<Vec<Object<Polygon>>> {
-        let vegetation = &self.vegetation;
-        let seed = tile.seed(vegetation.seed);
+        let seed = tile.seed(self.vegetation_seed);
         let biomes = self.biomes.in_frame(frame)?;
         let sampler = RootSampler::new();
         let mut meshes = Vec::new();
-        for species in Species::ALL {
-            let ecology = species.ecology(vegetation);
-            biomes.sample_species(seed, species, ecology, &sampler, |root, size, yaw| {
-                let (shape, material) = self.plants.grown(species, size);
-                meshes.push(Object {
-                    shape,
-                    pose: root.chain(&Pose::from_isometry(Hyperboloid3::rotate_z(yaw))?)?,
-                    material,
-                });
-                Ok(())
-            })?;
+        for plant in &self.plants {
+            biomes.sample_species(
+                seed,
+                plant.species,
+                plant.ecology,
+                &sampler,
+                |root, size, yaw| {
+                    let (shape, material) = plant.grown(size);
+                    meshes.push(Object {
+                        shape,
+                        pose: root.chain(&Pose::from_isometry(Hyperboloid3::rotate_z(yaw))?)?,
+                        material,
+                    });
+                    Ok(())
+                },
+            )?;
         }
         Ok(meshes)
     }
@@ -310,8 +314,8 @@ pub fn world(
         placed: BTreeMap::new(),
         patch,
         stars: config.stars,
-        plants: Plants::new(library, &config.vegetation)?,
-        vegetation: config.vegetation.clone(),
+        plants: plants::load(library, &config.vegetation)?,
+        vegetation_seed: config.vegetation.seed,
         biomes: Biomes::new(biomes)?,
         suns,
         ambient: config.ambient,

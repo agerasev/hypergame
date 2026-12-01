@@ -1,3 +1,5 @@
+use std::{collections::BTreeMap, path::PathBuf};
+
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
@@ -9,9 +11,22 @@ use super::validate_rgb;
 #[serde(deny_unknown_fields)]
 pub(crate) struct Vegetation {
     pub seed: u64,
+    pub model_dir: Option<PathBuf>,
     pub deciduous: Deciduous,
     pub pine: Pine,
     pub grass: Grass,
+    pub dead_tree: Option<NativePlant>,
+    pub cactus: Option<NativePlant>,
+    pub silver_fan: Option<NativePlant>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NativePlant {
+    pub height: f64,
+    pub colors: BTreeMap<String, [f32; 3]>,
+    pub material: Material,
+    pub ecology: Ecology,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -36,6 +51,9 @@ pub(crate) struct SunVegetation {
     pub deciduous: Option<BiomeProfile>,
     pub pine: Option<BiomeProfile>,
     pub grass: Option<BiomeProfile>,
+    pub dead_tree: Option<BiomeProfile>,
+    pub cactus: Option<BiomeProfile>,
+    pub silver_fan: Option<BiomeProfile>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -43,24 +61,64 @@ pub(crate) enum Species {
     Deciduous,
     Pine,
     Grass,
+    DeadTree,
+    Cactus,
+    SilverFan,
 }
 
 impl Species {
-    pub const ALL: [Self; 3] = [Self::Deciduous, Self::Pine, Self::Grass];
+    pub const ALL: [Self; 6] = [
+        Self::Deciduous,
+        Self::Pine,
+        Self::Grass,
+        Self::DeadTree,
+        Self::Cactus,
+        Self::SilverFan,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Deciduous => "deciduous",
+            Self::Pine => "pine",
+            Self::Grass => "grass",
+            Self::DeadTree => "dead_tree",
+            Self::Cactus => "cactus",
+            Self::SilverFan => "silver_fan",
+        }
+    }
+
+    pub fn stream_offset(self, population: usize) -> u64 {
+        // Keep the original three species' night and Sun streams stable across asset migrations.
+        let salt = match self {
+            Self::Deciduous => 0,
+            Self::Pine => 1,
+            Self::Grass => 2,
+            Self::DeadTree => 1 << 32,
+            Self::Cactus => (1 << 32) + 1,
+            Self::SilverFan => (1 << 32) + 2,
+        };
+        salt + 3 * population as u64
+    }
 
     pub fn profile(self, settings: &SunVegetation) -> Option<BiomeProfile> {
         match self {
             Self::Deciduous => settings.deciduous,
             Self::Pine => settings.pine,
             Self::Grass => settings.grass,
+            Self::DeadTree => settings.dead_tree,
+            Self::Cactus => settings.cactus,
+            Self::SilverFan => settings.silver_fan,
         }
     }
 
-    pub fn ecology(self, settings: &Vegetation) -> Ecology {
+    pub fn ecology(self, settings: &Vegetation) -> Option<Ecology> {
         match self {
-            Self::Deciduous => settings.deciduous.ecology,
-            Self::Pine => settings.pine.ecology,
-            Self::Grass => settings.grass.ecology,
+            Self::Deciduous => Some(settings.deciduous.ecology),
+            Self::Pine => Some(settings.pine.ecology),
+            Self::Grass => Some(settings.grass.ecology),
+            Self::DeadTree => Some(settings.dead_tree.as_ref()?.ecology),
+            Self::Cactus => Some(settings.cactus.as_ref()?.ecology),
+            Self::SilverFan => Some(settings.silver_fan.as_ref()?.ecology),
         }
     }
 }
@@ -165,13 +223,9 @@ impl BiomeProfile {
 
 impl SunVegetation {
     pub(crate) fn validate(&self) -> Result<()> {
-        for (name, profile) in [
-            ("deciduous", self.deciduous),
-            ("pine", self.pine),
-            ("grass", self.grass),
-        ] {
-            if let Some(profile) = profile {
-                profile.validate().context(name)?;
+        for species in Species::ALL {
+            if let Some(profile) = species.profile(self) {
+                profile.validate().context(species.name())?;
             }
         }
         Ok(())
@@ -180,6 +234,30 @@ impl SunVegetation {
 
 impl Vegetation {
     pub(crate) fn validate(&self) -> Result<()> {
+        for (name, plant) in [
+            ("dead_tree", &self.dead_tree),
+            ("cactus", &self.cactus),
+            ("silver_fan", &self.silver_fan),
+        ] {
+            if let Some(plant) = plant {
+                ensure!(
+                    positive(plant.height),
+                    "{name}.height must be finite and positive"
+                );
+                ensure!(!plant.colors.is_empty(), "{name}.colors needs a named part");
+                for (part, color) in &plant.colors {
+                    validate_rgb(*color).with_context(|| format!("{name}.colors.{part}"))?;
+                }
+                plant
+                    .material
+                    .validate()
+                    .with_context(|| format!("{name}.material"))?;
+                plant
+                    .ecology
+                    .validate()
+                    .with_context(|| format!("{name}.ecology"))?;
+            }
+        }
         for (name, value) in [
             ("deciduous.height", self.deciduous.height),
             ("pine.height", self.pine.height),

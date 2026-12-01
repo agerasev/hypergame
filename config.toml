@@ -8,7 +8,7 @@ material.reflection = [0.23, 0.48, 0.1]
 
 [earth.grid]
 view_radius = 1.5  # Intrinsic radius around the observer, in curvature radii.
-# Maximum candidate sites in the loaded patch, counting all three plant species
+# Maximum candidate sites in the loaded patch, counting all plant species
 # and stars. Each loaded pentagon counts for at least one site.
 max_patch_sites = 1_048_576
 
@@ -51,6 +51,7 @@ grass = {
   half_width = 4.47,
   peak_size = [0.65, 1.0],
 }
+dead_tree = { peak_density = 2.5, peak_radius = 0.0, half_width = 0.4, peak_size = [0.55, 0.85] }
 
 [[suns]]
 detail_range = [4.0, 6.0]
@@ -74,6 +75,8 @@ grass = {
   half_width = 1.56,
   peak_size = [0.8, 1],
 }
+dead_tree = { peak_density = 4.0, peak_radius = 0.0, half_width = 0.5, peak_size = [0.5, 0.9] }
+cactus = { peak_density = 21.0, peak_radius = 1.65, half_width = 0.95, peak_size = [0.55, 1.0] }
 
 [[suns]]
 detail_range = [4.0, 6.0]
@@ -103,6 +106,8 @@ pine = {
   half_width = 0.8,
   peak_size = [0.6, 1.0],
 }
+dead_tree = { peak_density = 6.0, peak_radius = 0.0, half_width = 0.55, peak_size = [0.6, 1.0] }
+silver_fan = { peak_density = 25.0, peak_radius = 1.7, half_width = 0.65, peak_size = [0.6, 1.0] }
 
 # Rotation is [X, Y, Z] in degrees about successive local axes.
 # Edge length and band width are geodesic distances in curvature radii.
@@ -208,6 +213,7 @@ zoom_sensitivity = 0.002  # multiplier in exp(-scroll * sensitivity)
 max_frame_seconds = 0.1  # maximum time advanced in one interactive frame
 
 [vegetation]
+model_dir = "assets/plants"
 seed = 0
 
 # Each Sun lists the species it supports. These values set the shared night
@@ -242,3 +248,30 @@ material.ambient = [1, 1, 1]
 material.reflection = [0.78, 0.78, 0.78]
 material.transmission = [0.22, 0.22, 0.22]
 ecology = { night_density = 1.0, night_size = [0.1625, 0.25] }
+
+[vegetation.dead_tree]
+height = 0.073
+colors.bark = [0.24, 0.17, 0.12]
+colors.wood = [0.76, 0.64, 0.45]
+material.ambient = [1, 1, 1]
+material.reflection = [0.86, 0.83, 0.78]
+ecology = { night_density = 0.23, night_size = [0.48, 0.78] }
+
+[vegetation.cactus]
+height = 0.045
+colors.skin = [0.16, 0.34, 0.20]
+colors.ribs = [0.38, 0.52, 0.26]
+colors.flower = [0.94, 0.24, 0.08]
+material.ambient = [1, 1, 1]
+material.reflection = [0.90, 0.86, 0.77]
+ecology = { night_density = 0.0, night_size = [0.18, 0.32] }
+
+[vegetation.silver_fan]
+height = 0.035
+colors.stem = [0.19, 0.35, 0.35]
+colors.blade = [0.51, 0.70, 0.75]
+colors.fold = [0.81, 0.87, 0.90]
+material.ambient = [1, 1, 1]
+material.reflection = [0.82, 0.85, 0.88]
+material.transmission = [0.12, 0.14, 0.18]
+ecology = { night_density = 0.0, night_size = [0.20, 0.40] }

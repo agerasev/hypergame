@@ -10,6 +10,7 @@ bytemuck = { version = "1", features = ["derive"] }
 ccgeom = "0.1.1"
 futures = { version = "0.3", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
+tobj = { version = "4.0", default-features = false, features = ["use_f64"] }
 toml = "1"
 vecmat = "0.7.9"
 wgame = { version = "0.2.0", default-features = false, features = ["desktop", "shapes"] }

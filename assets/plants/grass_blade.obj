@@ -1,0 +1,14 @@
+# One bent blade. Local X scales with tuft spread, Y with blade width, Z with height.
+# UV V selects the configured root, middle and tip colors at 0, 0.5 and 1.
+o blade
+v 0.189189189189 0.5 0
+v 0.189189189189 -0.5 0
+v 0.486486486486 0.388888888889 0.8
+v 0.486486486486 -0.388888888889 0.8
+v 1 0 1
+vt 0 0
+vt 0 0.5
+vt 0 1
+f 1/1 2/1 3/2
+f 2/1 4/2 3/2
+f 3/2 4/2 5/3

@@ -135,11 +135,8 @@ impl Biomes {
     ) -> Result<()> {
         // A distinct stream for each (species, population) keeps placement
         // reproducible when another population changes its density.
-        let stream = |population: usize| {
-            Samples(
-                tile_seed.wrapping_add((population * Species::ALL.len() + species as usize) as u64),
-            )
-        };
+        let stream =
+            |population: usize| Samples(tile_seed.wrapping_add(species.stream_offset(population)));
         self.sample_night(floor, sampler, &mut stream(0), &mut plant)?;
         for (index, sun) in self.biomes.iter().enumerate() {
             let Some(profile) = species.profile(&sun.vegetation) else {
@@ -171,6 +168,9 @@ mod tests {
         deciduous: None,
         pine: None,
         grass: None,
+        dead_tree: None,
+        cactus: None,
+        silver_fan: None,
     };
     const RING: BiomeProfile = BiomeProfile {
         peak_density: 40.0,

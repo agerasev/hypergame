@@ -111,6 +111,27 @@ color. Pines have a `bark` color and three foliage tiers named `foliage.lower`,
 `foliage.middle` and `foliage.upper`. Grass blades use `colors.root`,
 `colors.middle` and `colors.tip` under `vegetation.grass`.
 
+### Plant models
+
+The demo adds dead trees in the night and under the Suns, cacti around the red
+Sun, and silver fans around the blue Sun. Each has its own size, part colors,
+material, and ecology in TOML.
+
+![Dead tree, ribbed cactus, and silver fan in neutral light, from left to right](assets/plants/preview.jpg)
+
+The [plant assets](assets/plants) are Wavefront OBJ meshes. Author them with
++Z up and the root at the origin. A tree, cactus or fan of unit height scales
+to its configured `height`. OBJ object names select palette entries. For
+example, the cactus has parts named `skin`, `ribs` and `flower`. The grass OBJ
+contains one bent blade. Its local X, Y and Z scale with spread, width and
+height respectively. Its texture V coordinate blends the root, middle and
+tip colors at 0, 0.5 and 1. The loader repeats the blade according to `blades`.
+
+The demo sets `vegetation.model_dir = "assets/plants"`, relative to the TOML
+file. Edit an OBJ and press **R** to reload it. Omitting `model_dir` uses the
+copies embedded in the binary. Hypergame reads the geometry with `tobj`
+and uploads one indexed Wgame mesh per configured species.
+
 ## Permanent day and night
 
 Each Sun has a permanent noon at the foot of its perpendicular to Earth.

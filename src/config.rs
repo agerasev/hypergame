@@ -194,7 +194,9 @@ impl Config {
         let sites = |density: f64| (density * std::f64::consts::FRAC_PI_2).ceil() as u64;
         let mut plants = 0;
         for species in Species::ALL {
-            plants += sites(species.ecology(&self.vegetation).night_density);
+            if let Some(ecology) = species.ecology(&self.vegetation) {
+                plants += sites(ecology.night_density);
+            }
             for profile in self
                 .suns
                 .iter()
@@ -209,7 +211,12 @@ impl Config {
     pub fn load(path: &Path) -> Result<Self> {
         let source = fs::read_to_string(path)
             .with_context(|| format!("reading configuration {}", path.display()))?;
-        Self::parse(&source).with_context(|| format!("invalid configuration {}", path.display()))
+        let mut config = Self::parse(&source)
+            .with_context(|| format!("invalid configuration {}", path.display()))?;
+        if let Some(dir) = &mut config.vegetation.model_dir {
+            *dir = path.parent().unwrap_or(Path::new("")).join(&*dir);
+        }
+        Ok(config)
     }
 
     fn parse(source: &str) -> Result<Self> {
@@ -234,6 +241,15 @@ impl Config {
         for (i, sun) in self.suns.iter().enumerate() {
             sun.validate(self.atmosphere.height)
                 .with_context(|| format!("suns[{i}]"))?;
+            for species in Species::ALL {
+                ensure!(
+                    species.profile(&sun.vegetation).is_none()
+                        || species.ecology(&self.vegetation).is_some(),
+                    "suns[{i}].vegetation.{} requires [vegetation.{}]",
+                    species.name(),
+                    species.name()
+                );
+            }
         }
         for (i, horosphere) in self.horospheres.iter().enumerate() {
             horosphere
@@ -286,6 +302,7 @@ mod tests {
                 }
                 parent.remove(key);
                 let optional = path.last().is_some_and(|table| table == "material")
+                    || (path.as_slice() == ["vegetation"] && key == "model_dir")
                     || (path.as_slice() == ["view"]
                         && matches!(key.as_str(), "show_minimap" | "minimap_scale"));
                 path.push(key.clone());
