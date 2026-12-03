@@ -4,7 +4,7 @@ use anyhow::{Result, ensure};
 pub(super) use exterior::{ExteriorMeshes, config as exterior_config};
 use wgame::{
     gfx::{BakedScene, Scene},
-    glam::{DMat3, DQuat, DVec3, Vec3, Vec4},
+    glam::{DQuat, DVec3, Vec3, Vec4},
     shader::Attribute,
     shapes::{
         material::MaterialBinding,
@@ -101,11 +101,12 @@ impl Shader {
                 continue;
             }
             let spatial = |a: [f64; 4]| DVec3::new(a[1], a[2], a[3]);
-            let up = shell.axis;
-            let right = spatial(shell.shell_to_eye.apply_vector([u, 1.0, 0.0, u]));
-            let forward = up.cross(right).normalize();
-            let right = forward.cross(up);
-            let chart_to_eye = DMat3::from_cols(right, forward, up);
+            let chart_to_eye = shell.chart_basis();
+            let [right, forward, up] = [
+                chart_to_eye.x_axis,
+                chart_to_eye.y_axis,
+                chart_to_eye.z_axis,
+            ];
             let eye_to_chart = DQuat::from_mat3(&chart_to_eye).conjugate().as_quat();
             // Rebase by whole cells in f64. Only the integer phase of the
             // removed offset affects windows, even when their period is large.

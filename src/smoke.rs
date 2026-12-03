@@ -2,10 +2,11 @@
 use anyhow::{Error, Result, anyhow, ensure};
 use wgame::app::{RawWindow, Size};
 
-use crate::{Movement, config::observer::Observer, walker::Walker};
+use crate::{Game, Movement, config::observer::Observer, physics::contact, walker::Walker};
 
 pub(super) struct SmokeRun {
-    frames: u32,
+    frames: u64,
+    landing_deadline: u64,
     flight_time: f64,
     jumped: bool,
     resized: bool,
@@ -15,10 +16,14 @@ impl SmokeRun {
     pub(super) const INITIAL_SIZE: (u32, u32) = (320, 240);
     const RESIZED: (u32, u32) = (480, 270);
 
-    pub(super) fn new(observer: Observer) -> Self {
+    pub(super) fn new(observer: Observer, max_frame_seconds: f64) -> Self {
+        let flight_time = observer.flight_time();
         Self {
             frames: 0,
-            flight_time: observer.flight_time(),
+            landing_deadline: ((flight_time / max_frame_seconds).ceil() as u64)
+                .saturating_add(8)
+                .max(16),
+            flight_time,
             jumped: false,
             resized: false,
         }
@@ -31,7 +36,7 @@ impl SmokeRun {
             movement.pitch = -0.15;
         }
         movement.jump |= self.frames == 2;
-        // Fit a full ballistic flight into the remaining frame budget.
+        // Fit a full jump into the remaining frame budget.
         movement.dt = if self.frames >= 2 {
             self.flight_time / 8.0
         } else {
@@ -56,24 +61,34 @@ impl SmokeRun {
         &mut self,
         window: &RawWindow,
         size: (u32, u32),
-        walker: &Walker,
+        game: &mut Game,
     ) -> Result<bool> {
+        let walker = &game.walker;
+        let obstacles = contact::nearby(
+            &mut game.world,
+            walker.ground_pose(),
+            walker.body_pose()?,
+            walker.capsule(),
+            0.0,
+        )?;
+        let airborne = walker.is_airborne(&obstacles);
         self.frames += 1;
-        self.jumped |= walker.is_airborne();
+        self.jumped |= airborne;
         if self.frames == 3 {
             let _ = window.request_inner_size(Size::new(Self::RESIZED.0, Self::RESIZED.1));
         }
         self.resized |= size == Self::RESIZED;
-        if self.frames < 16 {
+        if self.frames < 16 || (airborne && self.frames < self.landing_deadline) {
             return Ok(false);
         }
         ensure!(
-            self.jumped == (self.flight_time > 0.0) && !walker.is_airborne(),
+            self.jumped == (self.flight_time > 0.0) && !airborne,
             "unexpected jump state at the end of the smoke check"
         );
         ensure!(self.resized, "window resize was not observed");
         eprintln!(
-            "Rendered 16 frames with walking, looking, jump input, config reload and resize."
+            "Rendered {} frames with walking, looking, jump input, config reload and resize.",
+            self.frames
         );
         Ok(true)
     }

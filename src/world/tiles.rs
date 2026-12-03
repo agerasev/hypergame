@@ -9,27 +9,51 @@ use super::{
     ecology::Biomes,
     global::Sun,
     plants::{self, PlantModel},
+    scene::{Group, SceneObject, SceneVisitor, Trunk},
     stars,
 };
 use crate::{
-    config::{Config, stars::StarField},
+    config::{Config, GroundGrid, stars::StarField},
     pose::Pose,
 };
 
 /// Instances in one Earth tile's coordinate frame.
 #[derive(Clone)]
-pub(crate) struct GroundTile {
-    pub pose: Pose,
+pub(crate) struct TileContents {
+    pub trunks: Vec<Trunk>,
     pub plants: Vec<Object<Polygon>>,
     pub stars: Vec<Object<InfinitePlane>>,
     pub placed: Vec<Object<Polygon>>,
 }
 
+pub(crate) type GroundTile = Group<TileContents>;
+
+impl SceneObject for TileContents {
+    fn visit(&self, frame: Pose, visitor: &mut dyn SceneVisitor) -> Result<()> {
+        visitor.meshes(frame, &self.plants)?;
+        visitor.meshes(frame, &self.placed)?;
+        visitor.planes(frame, &self.stars)?;
+        visitor.trunks(frame, &self.trunks)
+    }
+}
+
 pub(crate) struct Tiles {
+    visible: Neighborhood,
+    interactive: Neighborhood,
+    source: TileSource,
+    contact_grid: GroundGrid,
+    trunk_radius: f64,
+    sites_per_tile: u64,
+}
+
+struct Neighborhood {
     patch: Patch,
     active: Vec<Rc<GroundTile>>,
     active_offsets: Vec<usize>,
     loaded: BTreeMap<TileId, usize>,
+}
+
+struct TileSource {
     placed: BTreeMap<TileId, Vec<Object<Polygon>>>,
     plants: Vec<PlantModel>,
     vegetation_seed: u64,
@@ -38,36 +62,106 @@ pub(crate) struct Tiles {
 
 impl Tiles {
     pub(super) fn new(library: &Library, config: &Config, patch: Patch) -> Result<Self> {
+        let plants = plants::load(library, &config.vegetation)?;
+        let trunk_radius = plants
+            .iter()
+            .filter_map(|p| p.trunk)
+            .map(|c| c.radius)
+            .fold(0., f64::max);
+        let observer = config.observer;
+        let dt = config.view.max_frame_seconds;
+        let contact_grid = GroundGrid {
+            view_radius: trunk_radius
+                + observer.capsule().radius * (1.0 + config.physics.solver.contact_margin_fraction)
+                + observer.walk_speed * dt
+                + observer.gravity * dt * dt,
+            ..config.earth.grid
+        };
+        let sites_per_tile = config.max_sites_per_tile();
+        let interactive = Patch::new(&contact_grid, sites_per_tile)?;
         Ok(Self {
-            patch,
-            active: Vec::new(),
-            active_offsets: Vec::new(),
-            loaded: BTreeMap::new(),
-            placed: BTreeMap::new(),
-            plants: plants::load(library, &config.vegetation)?,
-            vegetation_seed: config.vegetation.seed,
-            stars: config.stars,
+            visible: Neighborhood::new(patch),
+            interactive: Neighborhood::new(interactive),
+            contact_grid,
+            trunk_radius,
+            sites_per_tile,
+            source: TileSource {
+                placed: BTreeMap::new(),
+                plants,
+                vegetation_seed: config.vegetation.seed,
+                stars: config.stars,
+            },
         })
     }
 
-    /// Place a finite mesh at a world pose. Its foot on Earth selects the
-    /// streaming tile; the complete orientation and height are preserved.
+    /// Place a finite mesh at a world pose, retaining the orientation and height.
     pub fn place_on_ground(&mut self, mut object: Object<Polygon>) -> Result<()> {
         let id = TileId::at(object.pose)?;
         let frame = id.upright_frame()?;
         object.pose = frame.inverse()?.chain(&object.pose)?;
-        if let Some(&index) = self.loaded.get(&id) {
-            // A previously prepared drawing may still refer to the old tile.
-            Rc::make_mut(&mut self.active[index])
+        if let Some(tile) = self.visible.get(&id).or_else(|| self.interactive.get(&id)) {
+            let mut updated = Rc::clone(tile);
+            Rc::make_mut(&mut updated)
+                .children
                 .placed
                 .push(object.clone());
+            for window in [&mut self.visible, &mut self.interactive] {
+                if let Some(&slot) = window.loaded.get(&id) {
+                    window.active[slot] = Rc::clone(&updated);
+                }
+            }
         }
-        self.placed.entry(id).or_default().push(object);
+        self.source.placed.entry(id).or_default().push(object);
         Ok(())
     }
 
-    /// Select intersecting pentagons from the viewer's absolute position, including after a teleport.
     pub(super) fn near(&mut self, ground: Pose, suns: &[Sun]) -> Result<&[Rc<GroundTile>]> {
+        self.visible
+            .near(ground, &self.interactive, &self.source, suns)
+    }
+
+    pub(super) fn within_reach(
+        &mut self,
+        ground: Pose,
+        reach: f64,
+        suns: &[Sun],
+    ) -> Result<&[Rc<GroundTile>]> {
+        let radius = reach + self.trunk_radius;
+        if radius > self.contact_grid.view_radius {
+            let grid = GroundGrid {
+                view_radius: radius,
+                ..self.contact_grid
+            };
+            self.interactive = Neighborhood::new(Patch::new(&grid, self.sites_per_tile)?);
+            self.contact_grid = grid;
+        }
+        self.interactive
+            .near(ground, &self.visible, &self.source, suns)
+    }
+}
+
+impl Neighborhood {
+    fn new(patch: Patch) -> Self {
+        Self {
+            patch,
+            active: Vec::new(),
+            active_offsets: Vec::new(),
+            loaded: BTreeMap::new(),
+        }
+    }
+
+    fn get(&self, id: &TileId) -> Option<&Rc<GroundTile>> {
+        self.loaded.get(id).map(|&i| &self.active[i])
+    }
+
+    /// Select intersecting pentagons from the viewer's absolute position, including after a teleport.
+    fn near(
+        &mut self,
+        ground: Pose,
+        shared: &Neighborhood,
+        source: &TileSource,
+        suns: &[Sun],
+    ) -> Result<&[Rc<GroundTile>]> {
         let (home, foot) = TileId::locate(ground)?;
         let nearby = self.patch.tiles_near(foot);
         // The home pentagon is first. Compare relative offsets before building absolute keys.
@@ -84,9 +178,9 @@ impl Tiles {
         let mut loaded = BTreeMap::new();
         for (index, offset) in nearby {
             let id = home.compose(offset);
-            let tile = match self.loaded.get(&id) {
-                Some(&slot) => Rc::clone(&self.active[slot]),
-                None => Rc::new(self.load_tile(&id, suns)?),
+            let tile = match self.get(&id).or_else(|| shared.get(&id)) {
+                Some(tile) => Rc::clone(tile),
+                None => Rc::new(source.load_tile(&id, suns)?),
             };
             loaded.insert(id, active.len());
             active.push(tile);
@@ -97,14 +191,23 @@ impl Tiles {
         self.loaded = loaded;
         Ok(&self.active)
     }
+}
 
+impl TileSource {
     fn load_tile(&self, id: &TileId, suns: &[Sun]) -> Result<GroundTile> {
         let pose = id.upright_frame()?;
+        let mut trunks = Vec::new();
+        let plants = self.plants_in_tile(id, pose, suns, &mut trunks)?;
+        let tallest = trunks.iter().map(|t| t.shape.height).fold(0.0, f64::max);
         Ok(GroundTile {
             pose,
-            plants: self.plants_in_tile(id, pose, suns)?,
-            stars: stars::in_tile(&self.stars, id)?,
-            placed: self.placed.get(id).cloned().unwrap_or_default(),
+            interaction_radius: super::ground_cells::circumradius() + tallest,
+            children: TileContents {
+                trunks,
+                plants,
+                stars: stars::in_tile(&self.stars, id)?,
+                placed: self.placed.get(id).cloned().unwrap_or_default(),
+            },
         })
     }
 
@@ -113,6 +216,7 @@ impl Tiles {
         tile: &TileId,
         frame: Pose,
         suns: &[Sun],
+        trunks: &mut Vec<Trunk>,
     ) -> Result<Vec<Object<Polygon>>> {
         let seed = tile.seed(self.vegetation_seed);
         let biomes = Biomes::in_frame(suns.iter().map(|sun| &sun.biome), frame)?;
@@ -125,6 +229,14 @@ impl Tiles {
                 plant.ecology,
                 &sampler,
                 |root, size, yaw| {
+                    if let Some(shape) = plant.trunk
+                        && size > 0.0
+                    {
+                        trunks.push(Trunk {
+                            root: root.apply_vector([1., 0., 0., 0.]),
+                            shape: shape.scaled(size),
+                        });
+                    }
                     let (shape, material) = plant.grown(size);
                     meshes.push(Object {
                         shape,
@@ -146,6 +258,33 @@ mod tests {
         gpu_tests::headless_library,
         world::{Material, World, mesh},
     };
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn contact_window_reaches_over_a_tile_boundary_and_shares_the_rendered_trees() -> Result<()> {
+        let library = headless_library()?;
+        let mut config = Config::load(crate::config::test_world_path())?;
+        config.earth.grid.view_radius = 0.001;
+        let patch = Patch::new(&config.earth.grid, config.max_sites_per_tile())?;
+        let mut world = World::new(&library, &config, patch, [])?;
+        let neighbor = TileId::default().neighbor(0);
+        let frame = neighbor.upright_frame()?;
+        let boundary = 0.5 * frame.apply_vector([1., 0., 0., 0.])[0].acosh();
+        let ground = Pose::at_ground([boundary - 0.01, 0.])?;
+        assert_eq!(world.near(ground)?.tiles.len(), 1);
+        world.within_reach(Pose::identity(), config.observer.capsule().radius)?;
+        assert!(world.tiles.interactive.get(&neighbor).is_none());
+        world.within_reach(Pose::identity(), boundary + 0.01)?;
+        assert!(world.tiles.interactive.get(&neighbor).is_some());
+        world.within_reach(ground, config.observer.capsule().radius)?;
+        let touched = Rc::clone(world.tiles.interactive.get(&neighbor).unwrap());
+        world.near(frame)?;
+        assert!(Rc::ptr_eq(
+            &touched,
+            world.tiles.visible.get(&neighbor).unwrap()
+        ));
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires a graphics adapter"]
@@ -174,7 +313,7 @@ mod tests {
             assert_eq!(shell.interior_in_range, near);
             view.tiles
                 .iter()
-                .flat_map(|tile| &tile.plants)
+                .flat_map(|tile| &tile.children.plants)
                 .map(|plant| plant.pose.components())
                 .collect()
         };
@@ -216,37 +355,38 @@ mod tests {
             material: Material::emissive([1.0, 0.2, 0.0]),
         };
         let mut world = World::new(&library, &config, patch, [object(poses[0])])?;
-        let loaded =
-            |world: &World, id: &TileId| Rc::clone(&world.tiles.active[world.tiles.loaded[id]]);
+        let loaded = |world: &World, id: &TileId| {
+            Rc::clone(&world.tiles.visible.active[world.tiles.visible.loaded[id]])
+        };
         world.near(Pose::identity())?;
         let origin_tile = loaded(&world, &origin);
-        assert!(!world.tiles.loaded.contains_key(&id));
+        assert!(!world.tiles.visible.loaded.contains_key(&id));
         world.near(Pose::at_ground([0.45, 0.0])?)?;
         let first = loaded(&world, &id);
-        assert!(!first.stars.is_empty());
+        assert!(!first.children.stars.is_empty());
         world.near(Pose::at_ground([0.7, 0.0])?)?;
         assert!(Rc::ptr_eq(&first, &loaded(&world, &id)));
         world.tiles.place_on_ground(object(poses[1]))?;
         assert!(Rc::ptr_eq(&origin_tile, &loaded(&world, &origin)));
-        assert_eq!(first.placed.len(), 1);
-        assert_eq!(loaded(&world, &id).placed.len(), 2);
+        assert_eq!(first.children.placed.len(), 1);
+        assert_eq!(loaded(&world, &id).children.placed.len(), 2);
 
         world.near(Pose::at_ground([0.45, 0.0])?)?;
-        assert_eq!(loaded(&world, &id).placed.len(), 2);
+        assert_eq!(loaded(&world, &id).children.placed.len(), 2);
         world.near(Pose::at_ground([0.30, 0.0])?)?;
-        assert!(!world.tiles.loaded.contains_key(&id));
+        assert!(!world.tiles.visible.loaded.contains_key(&id));
         world.near(Pose::from_isometry(Hyperboloid3::shift_y(-6.0))?)?;
-        assert!(!world.tiles.loaded.contains_key(&id));
+        assert!(!world.tiles.visible.loaded.contains_key(&id));
         world.near(frame)?;
         let restored = loaded(&world, &id);
-        assert_eq!(restored.placed.len(), 2);
-        assert_eq!(first.stars.len(), restored.stars.len());
-        for (original, regenerated) in first.stars.iter().zip(&restored.stars) {
+        assert_eq!(restored.children.placed.len(), 2);
+        assert_eq!(first.children.stars.len(), restored.children.stars.len());
+        for (original, regenerated) in first.children.stars.iter().zip(&restored.children.stars) {
             assert_eq!(original.pose.components()?, regenerated.pose.components()?);
             assert_eq!(original.material.emission, regenerated.material.emission);
             assert_eq!(TileId::at(restored.pose.chain(&regenerated.pose)?)?, id);
         }
-        for (mesh, pose) in restored.placed.iter().zip(poses) {
+        for (mesh, pose) in restored.children.placed.iter().zip(poses) {
             let relative = pose.inverse()?.chain(&restored.pose.chain(&mesh.pose)?)?;
             for axis in 0..4 {
                 let mut basis = [0.0; 4];

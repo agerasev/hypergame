@@ -9,10 +9,10 @@ use anyhow::Result;
 use wgame::gfx::{BakedScene, Instance, Scene};
 use wgpu::util::DeviceExt;
 
-use super::{Pose, Shader, instance_capacity, projective_pair};
+use super::{DrawSurfaces, Pose, Shader, instance_capacity, projective_pair};
 use crate::{
     atmosphere::{AirFrame, FrameUniform, frame_uniform},
-    world::GroundTile,
+    world::{GroundTile, scene::SceneObject},
 };
 
 struct BakedTile {
@@ -35,11 +35,9 @@ impl BakedTile {
         let mut meshes = Vec::new();
         // Even a whole tile of identical objects must fit Wgame's instance buffers.
         let capacity = instance_capacity(shader.air.device()) as usize;
-        for chunk in tile
-            .plants
-            .chunks(capacity)
-            .chain(tile.placed.chunks(capacity))
-        {
+        let mut surfaces = DrawSurfaces::default();
+        tile.children.visit(Pose::identity(), &mut surfaces)?;
+        for chunk in surfaces.meshes.chunks(capacity) {
             // Ground surfaces write depth. Group opaque instances by their rendering
             // resources, retaining first-seen batch order and insertion order within each.
             #[expect(
@@ -66,7 +64,7 @@ impl BakedTile {
         // All planes share a quad and bindings. Wgame batches their transforms
         // and materials into one instanced draw per buffer-sized chunk.
         let mut planes = Vec::new();
-        for chunk in tile.stars.chunks(capacity) {
+        for chunk in surfaces.planes.chunks(capacity) {
             let mut batch = Scene::default();
             for mesh in shader.plane_batch(
                 chunk,
@@ -109,7 +107,9 @@ impl TileCache {
             let mut baked = Vec::new();
             let mut frames = Vec::new();
             for tile in chunk.iter().filter(|tile| {
-                !tile.plants.is_empty() || !tile.stars.is_empty() || !tile.placed.is_empty()
+                !tile.children.plants.is_empty()
+                    || !tile.children.stars.is_empty()
+                    || !tile.children.placed.is_empty()
             }) {
                 let surface = match cache.entry(Rc::as_ptr(tile)) {
                     Entry::Occupied(entry) => entry.into_mut(),

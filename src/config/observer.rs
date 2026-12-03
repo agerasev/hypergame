@@ -1,5 +1,6 @@
+use crate::world::scene::Capsule;
 use anyhow::{Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::Error};
 
 /// Distances are in curvature radii and times are in seconds.
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -11,12 +12,77 @@ pub(crate) struct Observer {
     pub pitch_degrees: f64,
     pub pitch_limit_degrees: f64,
     pub height: f64,
+    pub collider_height: Option<f64>,
+    #[serde(default = "default_radius_fraction")]
+    pub collider_radius_fraction: f64,
     pub walk_speed: f64,
-    pub jump_height: f64,
+    /// Upward velocity at takeoff, in curvature radii per second.
+    pub jump_velocity: f64,
     pub gravity: f64,
+    #[serde(default = "default_air_friction")]
+    pub air_friction: f64,
+}
+
+fn default_radius_fraction() -> f64 {
+    0.22
+}
+
+fn default_air_friction() -> f64 {
+    1.5
+}
+
+pub(super) fn read_observer<'de, D: Deserializer<'de>>(input: D) -> Result<Observer, D::Error> {
+    let mut table = toml::Table::deserialize(input)?;
+    let Some(height) = table.remove("jump_height") else {
+        return table.try_into().map_err(D::Error::custom);
+    };
+    if table.contains_key("jump_velocity") {
+        return Err(D::Error::custom(
+            "specify only one of jump_velocity and legacy jump_height",
+        ));
+    }
+    let height: f64 = height.try_into().map_err(D::Error::custom)?;
+    if !height.is_finite() || height < 0.0 {
+        return Err(D::Error::custom(
+            "observer.jump_height must be finite and nonnegative",
+        ));
+    }
+    table.insert("jump_velocity".into(), 0.0.into());
+    let mut observer: Observer = table.try_into().map_err(D::Error::custom)?;
+    // Older files specified the apex and compensated for air drag at launch.
+    let mut low = std::f64::consts::SQRT_2 * height.sqrt() * observer.gravity.sqrt();
+    let mut high = low + 2.0 * observer.air_friction * height;
+    for _ in 0..52 {
+        let v = low.midpoint(high);
+        if jump_rise(v, observer.gravity, observer.air_friction) < height {
+            low = v;
+        } else {
+            high = v;
+        }
+    }
+    observer.jump_velocity = low.midpoint(high);
+    Ok(observer)
+}
+
+fn jump_rise(velocity: f64, gravity: f64, drag: f64) -> f64 {
+    // Integrate dv/dt = -gravity - drag*v up to v = 0.
+    let x = drag * velocity / gravity;
+    if x < 1e-4 {
+        velocity * (velocity / gravity) * (0.5 - x / 3.0 + x * x / 4.0)
+    } else {
+        (velocity - (gravity / drag) * x.ln_1p()) / drag
+    }
 }
 
 impl Observer {
+    pub fn capsule(&self) -> Capsule {
+        let height = self.collider_height.unwrap_or(self.height);
+        Capsule {
+            height,
+            radius: height * self.collider_radius_fraction,
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.spawn_ground.into_iter().all(f64::is_finite) && self.yaw_degrees.is_finite(),
@@ -40,33 +106,39 @@ impl Observer {
             "observer.gravity must be finite and positive"
         );
         ensure!(
-            self.jump_height.is_finite() && self.jump_height >= 0.0,
-            "observer.jump_height must be finite and nonnegative"
+            self.jump_velocity.is_finite() && self.jump_velocity >= 0.0,
+            "observer.jump_velocity must be finite and nonnegative"
+        );
+        ensure!(
+            self.air_friction.is_finite() && self.air_friction >= 0.0,
+            "observer.air_friction must be finite and nonnegative"
+        );
+        let body = self.capsule();
+        ensure!(
+            body.height.is_finite() && body.height > 0.0,
+            "observer.collider_height must be finite and positive"
+        );
+        ensure!(
+            body.radius > 0.0 && self.collider_radius_fraction <= 0.5,
+            "observer.collider_radius_fraction must be in (0, 0.5] and give a positive radius"
         );
         let [x, y] = self.spawn_ground;
+        let rise = jump_rise(self.jump_velocity, self.gravity, self.air_friction);
         ensure!(
-            (x.cosh() * y.cosh() * (self.height + self.jump_height).cosh()).is_finite(),
+            (x.cosh() * y.cosh() * (self.height + rise).cosh()).is_finite(),
             "observer spawn and peak eye position exceed f64 hyperboloid coordinates"
         );
         ensure!(
-            self.flight_time().is_finite() && (self.jump_height == 0.0 || self.flight_time() > 0.0),
-            "observer.jump_height and gravity give an unrepresentable flight time"
-        );
-        ensure!(
-            self.launch_speed().is_finite()
-                && (self.jump_height == 0.0 || self.launch_speed() > 0.0),
-            "observer.jump_height and gravity give an unrepresentable launch speed"
+            self.flight_time().is_finite()
+                && (self.jump_velocity == 0.0 || self.flight_time() > 0.0),
+            "observer.jump_velocity and gravity give an unrepresentable flight time"
         );
         Ok(())
     }
 
+    /// Upper bound for a jump's duration, used to pace the scripted smoke run.
     pub fn flight_time(&self) -> f64 {
-        // T = 2 sqrt(2 h / g). Taking the roots first keeps h/g in range.
-        2.0 * std::f64::consts::SQRT_2 * self.jump_height.sqrt() / self.gravity.sqrt()
-    }
-
-    pub fn launch_speed(&self) -> f64 {
-        std::f64::consts::SQRT_2 * self.jump_height.sqrt() * self.gravity.sqrt()
+        2.0 * (self.jump_velocity / self.gravity)
     }
 }
 

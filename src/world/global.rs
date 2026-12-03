@@ -1,5 +1,5 @@
+use super::scene::SceneObject;
 use anyhow::Result;
-use wgame::shapes::Polygon;
 
 use super::{InfinitePlane, Material, Object, ecology::Biome, horosphere::PreparedHorosphere};
 use crate::{
@@ -66,7 +66,7 @@ impl Sun {
         })
     }
 
-    fn disk(&self) -> Object<InfinitePlane> {
+    pub(super) fn disk(&self) -> Object<InfinitePlane> {
         Object {
             shape: InfinitePlane,
             pose: self.light.pose,
@@ -79,8 +79,8 @@ pub(crate) struct Global {
     pub earth: Object<InfinitePlane>,
     pub suns: Vec<Sun>,
     pub horospheres: Vec<PreparedHorosphere>,
-    /// Free meshes are placed in world coordinates.
-    pub meshes: Vec<Object<Polygon>>,
+    /// Free objects and groups use the world frame.
+    pub objects: Vec<Box<dyn SceneObject>>,
     pub atmosphere: Atmosphere,
     pub ambient: AmbientLight,
 }
@@ -100,7 +100,7 @@ impl Global {
                 .iter()
                 .map(|shell| Ok(shell.object()?.prepare()))
                 .collect::<Result<_>>()?,
-            meshes: Vec::new(),
+            objects: Vec::new(),
             atmosphere: Atmosphere {
                 ground: earth.pose,
                 height: config.atmosphere.height,
@@ -108,10 +108,6 @@ impl Global {
             },
             ambient: config.ambient,
         })
-    }
-
-    pub(crate) fn planes(&self) -> impl Iterator<Item = Object<InfinitePlane>> + '_ {
-        std::iter::once(self.earth).chain(self.suns.iter().map(Sun::disk))
     }
 
     pub(crate) fn lights(&self) -> Vec<SunLight> {

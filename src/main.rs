@@ -18,6 +18,7 @@ mod fog;
 #[cfg(test)]
 mod gpu_tests;
 mod input;
+mod physics;
 mod pose;
 mod projection;
 mod readout;
@@ -46,6 +47,7 @@ struct Game {
     view: View,
 }
 
+#[derive(Clone, Copy, Default)]
 struct Movement {
     walk: [f64; 2],
     yaw: f64,
@@ -62,8 +64,8 @@ impl Game {
         current: Option<Walker>,
     ) -> Result<Self> {
         let walker = match current {
-            Some(current) => current.reconfigured(config.observer)?,
-            None => Walker::new(config.observer)?,
+            Some(current) => current.reconfigured(config.observer, config.physics)?,
+            None => Walker::new(config.observer, config.physics)?,
         };
         let mut world = world::World::new(library, config, patch, [])?;
         let shader = projection::Shader::new(library, &world.global)?;
@@ -98,14 +100,12 @@ impl Game {
 
     fn step(&mut self, movement: Movement) -> Result<PoseChange> {
         let mut next = self.walker;
-        let [strafe, forward] = movement.walk;
-        let change = next.step(
-            strafe,
-            forward,
-            movement.yaw,
-            movement.pitch,
-            movement.jump,
-            movement.dt,
+        let change = next.advance(
+            movement,
+            self.view.max_frame_seconds,
+            |ground, body, capsule, skin| {
+                physics::contact::nearby(&mut self.world, ground, body, capsule, skin)
+            },
         )?;
         if change != PoseChange::None {
             let drawing = Self::drawing_at(&mut self.world, &self.shader, &next)?;
@@ -188,8 +188,6 @@ async fn run(
                 paused = false;
             }
         }
-        let elapsed = (now - previous).as_secs_f64();
-        previous = now;
         if actions.toggle_grab
             && let Err(error) = input.toggle_grab(&window)
         {
@@ -217,27 +215,6 @@ async fn run(
             previous = Instant::now();
         }
         let view = game.view;
-        let mut movement = Movement {
-            walk,
-            yaw: -view.look_sensitivity * actions.look.x / f64::from(size.0),
-            pitch: -view.look_sensitivity * actions.look.y / f64::from(size.1),
-            jump: actions.jump,
-            dt: elapsed.min(view.max_frame_seconds),
-        };
-        if let Some(smoke) = &smoke {
-            smoke.apply_movement(&mut movement);
-        }
-        match game.step(movement) {
-            Ok(PoseChange::None) => {}
-            Ok(_) => blocked = false,
-            Err(error) if smoke.is_some() => return Err(error),
-            Err(error) => {
-                if !blocked {
-                    eprintln!("Camera movement stopped: {error:#}. Try moving back.");
-                }
-                blocked = true;
-            }
-        }
         fov = if view.fov_degrees != old_view.fov_degrees {
             View::tan_half_fov(view.fov_degrees)
         } else {
@@ -260,6 +237,29 @@ async fn run(
         let Some(mut frame) = frame else {
             break;
         };
+        let now = Instant::now();
+        let mut movement = Movement {
+            walk,
+            yaw: -view.look_sensitivity * actions.look.x / f64::from(size.0),
+            pitch: -view.look_sensitivity * actions.look.y / f64::from(size.1),
+            jump: actions.jump,
+            dt: (now - previous).as_secs_f64(),
+        };
+        previous = now;
+        if let Some(smoke) = &smoke {
+            smoke.apply_movement(&mut movement);
+        }
+        match game.step(movement) {
+            Ok(PoseChange::None) => {}
+            Ok(_) => blocked = false,
+            Err(error) if smoke.is_some() => return Err(error),
+            Err(error) => {
+                if !blocked {
+                    eprintln!("Camera movement stopped: {error:#}. Try moving back.");
+                }
+                blocked = true;
+            }
+        }
         size = frame.size();
         let params = (size, fov, game.view.near_distance);
         if params != camera_params {
@@ -276,7 +276,7 @@ async fn run(
         }
 
         if let Some(smoke) = &mut smoke
-            && smoke.after_present(raw, size, &game.walker)?
+            && smoke.after_present(raw, size, &mut game)?
         {
             return Ok(());
         }
@@ -312,7 +312,7 @@ fn main() -> Result<()> {
     }
     let path = path.context("missing required --config PATH; use --help")?;
     let (config, patch) = load_config(&path)?;
-    let smoke = smoke.then(|| SmokeRun::new(config.observer));
+    let smoke = smoke.then(|| SmokeRun::new(config.observer, config.view.max_frame_seconds));
     let size = smoke
         .as_ref()
         .map_or(config.view.window_size.into(), |_| SmokeRun::INITIAL_SIZE);

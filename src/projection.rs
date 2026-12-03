@@ -24,6 +24,7 @@ use crate::{
     world::{
         Global, GroundTile, InfinitePlane, MAX_SUNS, Object, SunLight, WorldView,
         horosphere::PreparedHorosphere,
+        scene::{SceneObject, SceneVisitor},
     },
 };
 
@@ -290,12 +291,47 @@ impl Drawing {
     }
 }
 
+#[derive(Default)]
+struct DrawSurfaces {
+    planes: Vec<Object<InfinitePlane>>,
+    meshes: Vec<Object<Polygon>>,
+    shells: Vec<PreparedHorosphere>,
+}
+
+impl SceneVisitor for DrawSurfaces {
+    fn meshes(&mut self, frame: Pose, objects: &[Object<Polygon>]) -> Result<()> {
+        for object in objects {
+            self.meshes.push(Object {
+                pose: frame.chain(&object.pose)?,
+                ..object.clone()
+            });
+        }
+        Ok(())
+    }
+
+    fn planes(&mut self, frame: Pose, objects: &[Object<InfinitePlane>]) -> Result<()> {
+        for object in objects {
+            self.planes.push(Object {
+                pose: frame.chain(&object.pose)?,
+                ..*object
+            });
+        }
+        Ok(())
+    }
+
+    fn shell(&mut self, frame: Pose, shell: &PreparedHorosphere) -> Result<()> {
+        self.shells.push(shell.in_frame(frame)?);
+        Ok(())
+    }
+}
+
 pub(crate) fn prepare(world: WorldView<'_>, camera: Pose, shader: &Shader) -> Result<Drawing> {
-    let planes: Vec<_> = world.global.planes().collect();
+    let mut surfaces = DrawSurfaces::default();
+    world.global.visit(Pose::identity(), &mut surfaces)?;
     prepare_surfaces(
-        &planes,
-        &world.global.meshes,
-        &world.global.horospheres,
+        &surfaces.planes,
+        &surfaces.meshes,
+        &surfaces.shells,
         world.tiles,
         camera,
         shader,
@@ -375,6 +411,44 @@ pub(crate) fn prepare_surfaces(
 mod tests {
     use super::*;
     use ccgeom::{Geometry3, Hyperboloid3};
+
+    #[test]
+    fn mixed_objects_in_nested_groups_draw_in_their_composed_frame() -> Result<()> {
+        use crate::world::{Material, scene::Group};
+        let config = crate::config::Config::load(crate::config::test_world_path())?;
+        let shell = config.horospheres[0].object()?.prepare();
+        let parent = Pose::at_ground([0.75, -0.5])?;
+        let local = Pose::at_ground([0.1, 0.3])?;
+        let leaves: Vec<Box<dyn SceneObject>> = vec![
+            Box::new(shell),
+            Box::new(Object {
+                shape: InfinitePlane,
+                pose: Pose::identity(),
+                material: Material::default(),
+            }),
+        ];
+        let group = Group {
+            pose: parent,
+            interaction_radius: f64::INFINITY,
+            children: Group {
+                pose: local,
+                interaction_radius: f64::INFINITY,
+                children: leaves,
+            },
+        };
+        let mut surfaces = DrawSurfaces::default();
+        group.visit(Pose::identity(), &mut surfaces)?;
+        let frame = parent.chain(&local)?;
+        for (pose, expected) in [
+            (surfaces.planes[0].pose, frame),
+            (surfaces.shells[0].pose(), frame.chain(&shell.pose())?),
+        ] {
+            let relative = expected.inverse()?.chain(&pose)?;
+            let p = relative.apply_vector([1., 0., 0., 0.]);
+            assert!(p[1..].iter().all(|v| v.abs() < 1e-12));
+        }
+        Ok(())
+    }
 
     #[test]
     fn upload_removes_large_shared_world_motion_before_rounding() -> Result<()> {

@@ -188,7 +188,7 @@ pitch_degrees = 8.021409
 pitch_limit_degrees = 89.0
 height = 0.01875
 walk_speed = 0.5  # curvature radii per second
-jump_height = 0.1  # maximum rise from standing height
+jump_velocity = 0.26289311  # upward takeoff speed, in curvature radii per second
 gravity = 0.1125  # curvature radii per second squared
 
 [view]

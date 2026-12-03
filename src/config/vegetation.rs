@@ -7,6 +7,56 @@ use crate::world::Material;
 
 use super::validate_rgb;
 
+/// Capsule dimensions at full growth, in curvature radii. Omitted dimensions
+/// are measured on the named OBJ part before applying the species height.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct PlantCollider {
+    pub enabled: bool,
+    pub height: Option<f64>,
+    pub radius: Option<f64>,
+    pub mesh_part: Option<String>,
+    pub base_fraction: f64,
+}
+
+impl Default for PlantCollider {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            height: None,
+            radius: None,
+            mesh_part: None,
+            base_fraction: 0.01,
+        }
+    }
+}
+
+impl PlantCollider {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            (0.0..=1.0).contains(&self.base_fraction),
+            "base_fraction must be in [0, 1]"
+        );
+        ensure!(
+            self.mesh_part.as_ref().is_none_or(|name| !name.is_empty()),
+            "mesh_part must name an OBJ part"
+        );
+        for (name, value) in [("height", self.height), ("radius", self.radius)] {
+            ensure!(
+                value.is_none_or(positive),
+                "{name} must be finite and positive"
+            );
+        }
+        if let (Some(height), Some(radius)) = (self.height, self.radius) {
+            ensure!(
+                radius <= 0.5 * height,
+                "radius must be at most half the collider height"
+            );
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Vegetation {
@@ -23,6 +73,8 @@ pub(crate) struct Vegetation {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NativePlant {
+    #[serde(default)]
+    pub collider: PlantCollider,
     pub height: f64,
     pub colors: BTreeMap<String, [f32; 3]>,
     pub material: Material,
@@ -126,6 +178,8 @@ impl Species {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Deciduous {
+    #[serde(default)]
+    pub collider: PlantCollider,
     pub height: f64,
     pub bark: [f32; 3],
     pub foliage: [f32; 3],
@@ -144,6 +198,8 @@ pub(crate) struct PineFoliage {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Pine {
+    #[serde(default)]
+    pub collider: PlantCollider,
     pub height: f64,
     pub bark: [f32; 3],
     #[serde(deserialize_with = "super::named_colors")]
@@ -163,6 +219,8 @@ pub(crate) struct BladeColors {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Grass {
+    #[serde(default)]
+    pub collider: PlantCollider,
     pub blades: u16,
     pub blade_height: [f64; 2],
     pub blade_width: f64,
@@ -240,6 +298,10 @@ impl Vegetation {
             ("silver_fan", &self.silver_fan),
         ] {
             if let Some(plant) = plant {
+                plant
+                    .collider
+                    .validate()
+                    .with_context(|| format!("{name}.collider"))?;
                 ensure!(
                     positive(plant.height),
                     "{name}.height must be finite and positive"
@@ -257,6 +319,15 @@ impl Vegetation {
                     .validate()
                     .with_context(|| format!("{name}.ecology"))?;
             }
+        }
+        for (name, collider) in [
+            ("deciduous", &self.deciduous.collider),
+            ("pine", &self.pine.collider),
+            ("grass", &self.grass.collider),
+        ] {
+            collider
+                .validate()
+                .with_context(|| format!("{name}.collider"))?;
         }
         for (name, value) in [
             ("deciduous.height", self.deciduous.height),

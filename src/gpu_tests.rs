@@ -297,37 +297,45 @@ fn queued_tile_drawings_match_global_meshes_and_planes_from_each_camera() -> Res
     };
     let tiles = vec![
         Rc::new(GroundTile {
-            placed: vec![],
             pose: ground,
-            stars: vec![star(-0.34, [0.8, 0.1, 0.0])?, star(0.37, [0.0, 0.7, 0.1])?],
-            plants: vec![
-                object(&triangle, [-0.21, 0.65, 0.10], 0.15, 0.85, [0.32, 0.0, 0.0])?,
-                object(&diamond, [0.0, 0.95, 0.23], -0.20, 0.95, [0.0, 0.32, 0.0])?,
-                object(&triangle, [-0.14, 0.73, 0.42], 0.04, 0.8, [0.32, 0.12, 0.0])?,
-            ],
+            interaction_radius: 1.0,
+            children: crate::world::TileContents {
+                trunks: vec![],
+                placed: vec![],
+                stars: vec![star(-0.34, [0.8, 0.1, 0.0])?, star(0.37, [0.0, 0.7, 0.1])?],
+                plants: vec![
+                    object(&triangle, [-0.21, 0.65, 0.10], 0.15, 0.85, [0.32, 0.0, 0.0])?,
+                    object(&diamond, [0.0, 0.95, 0.23], -0.20, 0.95, [0.0, 0.32, 0.0])?,
+                    object(&triangle, [-0.14, 0.73, 0.42], 0.04, 0.8, [0.32, 0.12, 0.0])?,
+                ],
+            },
         }),
         Rc::new(GroundTile {
-            plants: vec![],
             pose: ground.move_local([0.4, 0.1, 0.0], [0.0, 0.0, 0.25], 1.0)?,
-            stars: vec![],
-            placed: vec![object(
-                &triangle,
-                [0.03, 0.62, 0.07],
-                0.1,
-                0.9,
-                [0.0, 0.0, 0.32],
-            )?],
+            interaction_radius: 1.0,
+            children: crate::world::TileContents {
+                trunks: vec![],
+                plants: vec![],
+                stars: vec![],
+                placed: vec![object(
+                    &triangle,
+                    [0.03, 0.62, 0.07],
+                    0.1,
+                    0.9,
+                    [0.0, 0.0, 0.32],
+                )?],
+            },
         }),
     ];
     let mut global = TestScene::default();
     for tile in &tiles {
-        for mesh in tile.plants.iter().chain(&tile.placed) {
+        for mesh in tile.children.plants.iter().chain(&tile.children.placed) {
             global.meshes.push(Object {
                 pose: tile.pose.chain(&mesh.pose)?,
                 ..mesh.clone()
             });
         }
-        for plane in &tile.stars {
+        for plane in &tile.children.stars {
             global.planes.push(Object {
                 pose: tile.pose.chain(&plane.pose)?,
                 ..*plane
@@ -489,7 +497,7 @@ fn minimap_matches_ground_light_and_keeps_landmarks_on_their_bearings() -> Resul
     let mut overlapping_shell = config.horospheres[0].clone();
     overlapping_shell.ground_offset = config.suns[0].ground_offset;
     config.horospheres.push(overlapping_shell);
-    let mut walker = Walker::new(config.observer)?;
+    let mut walker = Walker::new(config.observer, config.physics)?;
     let patch = world::Patch::new(&config.earth.grid, config.max_sites_per_tile())?;
     let world = world::World::new(&library, &config, patch, [])?;
     let shader = projection::shader(&library, &world.global.lights(), world.global.ambient, None)?;
@@ -650,13 +658,16 @@ fn minimap_rebuilds_only_when_the_ground_pose_changes() -> Result<()> {
         false,
     )?;
     check(Movement { yaw: 0.1, ..still }, true)?;
-    check(
-        Movement {
-            walk: [0.0, 1.0],
-            ..still
-        },
-        true,
-    )?;
+    // Walking in midair has no Earth contact to propel the observer.
+    let walk = Movement {
+        walk: [0., 1.],
+        ..still
+    };
+    check(walk, false)?;
+    for _ in 0..10 {
+        check(still, false)?;
+    }
+    check(walk, true)?;
     Ok(())
 }
 
@@ -1078,6 +1089,7 @@ fn atmosphere_matches_rayleigh_quadrature_to_surfaces_and_open_sky() -> Result<(
             ..Default::default()
         },
         faces: Some(crate::config::Faces {
+            collidable: None,
             opening_period: 0,
             exterior: None,
             interior: Some(Material::emissive([1., 0., 0.])),

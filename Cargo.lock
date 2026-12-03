@@ -1165,6 +1165,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
 dependencies = [
  "bytemuck",
+ "libm",
 ]
 
 [[package]]
@@ -1299,6 +1300,7 @@ dependencies = [
  "bytemuck",
  "ccgeom",
  "futures",
+ "phy",
  "serde",
  "tobj",
  "toml",
@@ -2282,6 +2284,16 @@ dependencies = [
  "fixedbitset",
  "hashbrown 0.15.5",
  "indexmap",
+]
+
+[[package]]
+name = "phy"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8568190ee2f73344f0eab2cc8b000edb0517533c698b9a5a388bc72366c7ad1c"
+dependencies = [
+ "glam",
+ "libm",
 ]
 
 [[package]]

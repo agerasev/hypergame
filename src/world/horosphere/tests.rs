@@ -187,6 +187,7 @@ fn exterior_mesh_and_two_sided_shader_match_independently_rasterized_facets() ->
         spacing: grid.width as f32,
         pose,
         faces: Some(Faces {
+            collidable: None,
             opening_period: 0,
             exterior: Some(material),
             interior: None,
@@ -277,6 +278,7 @@ fn shell_openings_depth_sidedness_and_ambient_are_independent() -> Result<()> {
         spacing: 1.0,
         pose: ground,
         faces: Some(Faces {
+            collidable: None,
             opening_period: period,
             exterior: Some(material),
             interior: if period > 0 { Some(material) } else { None },
@@ -384,11 +386,14 @@ fn shell_openings_depth_sidedness_and_ambient_are_independent() -> Result<()> {
         spacing: 1.0,
         pose: ground,
         faces: Some(Faces {
+            collidable: None,
             opening_period: 0,
             exterior: Some(red),
             interior: Some(blue),
         }),
         edges: Some(Edges {
+            collidable: None,
+            collision_width: None,
             width: 0.08,
             exterior: Some(green),
             interior: Some(yellow),
@@ -447,6 +452,7 @@ fn interior_fog_obeys_beer_lambert_through_openings_without_suns() -> Result<()>
             ..Default::default()
         },
         faces: Some(Faces {
+            collidable: None,
             opening_period: 2,
             exterior: Some(blue),
             interior: Some(Material {
@@ -456,6 +462,8 @@ fn interior_fog_obeys_beer_lambert_through_openings_without_suns() -> Result<()>
             }),
         }),
         edges: Some(Edges {
+            collidable: None,
+            collision_width: None,
             width: 0.1,
             exterior: None,
             interior: Some(Material::emissive([0., 1., 0.])),

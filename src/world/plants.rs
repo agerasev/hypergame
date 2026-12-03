@@ -8,13 +8,14 @@ use wgame::{
     shapes::Polygon,
 };
 
-use crate::config::vegetation::{Ecology, Grass, Species, Vegetation};
+use crate::config::vegetation::{Ecology, Grass, PlantCollider, Species, Vegetation};
 
-use super::{Material, mesh};
+use super::{Material, mesh, scene::Capsule};
 
 pub(super) struct PlantModel {
     pub species: Species,
     pub ecology: Ecology,
+    pub trunk: Option<Capsule>,
     shape: Polygon,
     material: Material,
 }
@@ -156,17 +157,62 @@ fn grass_mesh(parts: &[tobj::Model], grass: &Grass) -> Result<PlantMesh> {
     Ok(mesh)
 }
 
+impl PlantCollider {
+    fn fit(&self, parts: &[tobj::Model], scale: f64) -> Result<Option<Capsule>> {
+        if !self.enabled {
+            return Ok(None);
+        }
+        let name = self.mesh_part.as_deref().unwrap_or("bark");
+        let points = parts
+            .iter()
+            .filter(|part| part.name == name)
+            .flat_map(|part| part.mesh.positions.as_chunks::<3>().0);
+        let mesh_height = points.clone().map(|p| p[2]).fold(0.0, f64::max);
+        let height = self.height.unwrap_or(mesh_height * scale);
+        let radius = self.radius.unwrap_or_else(|| {
+            let base = points
+                .filter(|p| p[2] <= self.base_fraction * mesh_height)
+                .map(|p| p[0].hypot(p[1]))
+                .fold(0.0, f64::max);
+            (base * scale).min(0.5 * height)
+        });
+        // A mesh with no measurable base was historically passable.
+        if radius == 0.0
+            && self.height.is_none()
+            && self.radius.is_none()
+            && self.mesh_part.is_none()
+        {
+            return Ok(None);
+        }
+        ensure!(
+            height.is_finite() && height > 0.0 && radius.is_finite() && radius > 0.0,
+            "provide positive height and radius or a measurable mesh_part ({name:?})"
+        );
+        ensure!(
+            radius <= 0.5 * height,
+            "radius must be at most half the collider height"
+        );
+        Ok(Some(Capsule { height, radius }))
+    }
+}
+
 pub(super) fn load(library: &Library, vegetation: &Vegetation) -> Result<Vec<PlantModel>> {
     let dir = vegetation.model_dir.as_deref();
     let tree = &vegetation.deciduous;
     let pine = &vegetation.pine;
     let grass = &vegetation.grass;
+    let deciduous_parts = DECIDUOUS.read(dir)?;
+    let pine_parts = PINE.read(dir)?;
     let mut plants = vec![
         PlantModel {
             species: Species::Deciduous,
+            trunk: tree
+                .collider
+                .fit(&deciduous_parts, tree.height)
+                .context("vegetation.deciduous.collider")?,
             ecology: tree.ecology,
             material: tree.material,
-            shape: colored_mesh(&DECIDUOUS.read(dir)?, tree.height, |name| match name {
+            shape: colored_mesh(&deciduous_parts, tree.height, |name| match name {
                 "bark" => Some(tree.bark),
                 "foliage" => Some(tree.foliage),
                 _ => None,
@@ -175,9 +221,13 @@ pub(super) fn load(library: &Library, vegetation: &Vegetation) -> Result<Vec<Pla
         },
         PlantModel {
             species: Species::Pine,
+            trunk: pine
+                .collider
+                .fit(&pine_parts, pine.height)
+                .context("vegetation.pine.collider")?,
             ecology: pine.ecology,
             material: pine.material,
-            shape: colored_mesh(&PINE.read(dir)?, pine.height, |name| match name {
+            shape: colored_mesh(&pine_parts, pine.height, |name| match name {
                 "bark" => Some(pine.bark),
                 "foliage.lower" => Some(pine.foliage.lower),
                 "foliage.middle" => Some(pine.foliage.middle),
@@ -188,6 +238,10 @@ pub(super) fn load(library: &Library, vegetation: &Vegetation) -> Result<Vec<Pla
         },
         PlantModel {
             species: Species::Grass,
+            trunk: grass
+                .collider
+                .fit(&[], 1.0)
+                .context("vegetation.grass.collider")?,
             ecology: grass.ecology,
             material: grass.material,
             shape: grass_mesh(&GRASS_BLADE.read(dir)?, grass)?.upload(library)?,
@@ -212,6 +266,10 @@ pub(super) fn load(library: &Library, vegetation: &Vegetation) -> Result<Vec<Pla
                 .context(asset.file)?;
             plants.push(PlantModel {
                 species,
+                trunk: plant
+                    .collider
+                    .fit(&parts, plant.height)
+                    .with_context(|| format!("vegetation.{}.collider", species.name()))?,
                 ecology: plant.ecology,
                 shape: mesh.upload(library)?,
                 material: plant.material,
@@ -226,6 +284,24 @@ mod tests {
     use super::*;
     use crate::config::vegetation::BladeColors;
     use ccgeom::Space3;
+
+    #[test]
+    fn plant_capsules_fit_selected_parts_or_explicit_mature_dimensions() -> Result<()> {
+        let parts = DECIDUOUS.read(None)?;
+        let mut collider = PlantCollider::default();
+        let bark = collider.fit(&parts, 0.1)?.unwrap();
+        collider.mesh_part = Some("foliage".to_string());
+        collider.base_fraction = 1.0;
+        let foliage = collider.fit(&parts, 0.1)?.unwrap();
+        assert!(foliage.height > bark.height && foliage.radius > bark.radius);
+        collider.radius = Some(0.002);
+        collider.height = Some(0.01);
+        let small = collider.fit(&[], 0.1)?.unwrap().scaled(0.5);
+        assert_eq!((small.height, small.radius), (0.005, 0.001));
+        collider.enabled = false;
+        assert!(collider.fit(&parts, 0.1)?.is_none());
+        Ok(())
+    }
 
     #[test]
     fn tree_assets_preserve_the_original_triangle_meshes_and_z_up_ground_contact() -> Result<()> {
@@ -269,6 +345,7 @@ mod tests {
     #[test]
     fn grass_asset_preserves_blade_count_dimensions_and_vertex_palette() -> Result<()> {
         let grass = Grass {
+            collider: Default::default(),
             blades: 8,
             blade_height: [0.01, 0.02],
             blade_width: 0.002,

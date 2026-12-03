@@ -139,6 +139,7 @@ rotation = [0, 0, 0]
 edge_length = 0.2
 
 [horospheres.faces]
+# collidable = true  # default follows the presence of a face material on either side
 exterior.reflection = [400, 400, 400]
 
 # A half-buried vault. Periodic missing hexagons meet the ground at its rim.
@@ -162,6 +163,8 @@ interior.ambient = [0.48, 0.35, 0.23]
 interior.reflection = [0.48, 0.35, 0.23]
 
 [horospheres.edges]
+# collidable = true  # default follows the presence of an edge material on either side
+# collision_width = 0.04  # rail diameter in R. Defaults to the visible width.
 width = 0.04
 exterior.ambient = [0.646, 0.578, 0.476]
 exterior.reflection = [0.646, 0.578, 0.476]
@@ -214,10 +217,33 @@ spawn_ground = [0.0, -1.3]
 yaw_degrees = 0.0
 pitch_degrees = 8.021409
 pitch_limit_degrees = 89.0
-height = 0.01875
-walk_speed = 0.1  # curvature radii per second
-jump_height = 0.00478515625  # maximum rise from standing height
+height = 0.01875  # standing eye height, in R
+# collider_height = 0.01875  # total capsule height, in R. Defaults to eye height.
+collider_radius_fraction = 0.5  # radius / capsule height, in (0, 0.5]
+walk_speed = 0.1  # maximum commanded foot speed relative to the body, in R per second
+jump_velocity = 0.05  # upward takeoff speed, in curvature radii per second
 gravity = 0.1125  # curvature radii per second squared
+air_friction = 0.1  # linear drag on all velocity components, per second
+
+# Press R to apply physics edits while playing.
+[physics]
+walk_response = 12.0  # friction response to foot slip, per second
+ground_friction = 8.0  # Earth grip coefficient. This low-gravity world uses higher grip than the default of 1.
+min_support_normal_z = 0.6  # minimum upward normal component for jumping, in [0, 1]
+speed_stiffening = 1.0  # minimum obstacle stiffness = (this factor × speed / capsule radius)²
+
+[physics.ground]
+stiffness = 6400.0  # restoring acceleration per unit of penetration, in 1/s²
+damping_ratio = 0.8  # 0 gives an undamped spring, 1 gives critical damping
+
+[physics.obstacles]
+stiffness = 6400.0  # base spring stiffness for trees and horospheres, in 1/s²
+damping_ratio = 0.8
+
+[physics.solver]
+contact_margin_fraction = 1e-5  # extra contact search distance / capsule radius
+rest_height_fraction = 1e-6  # ground settling distance / capsule height
+rest_speed_fraction = 1e-6  # settling speed in capsule heights per second
 
 [view]
 show_minimap = true
@@ -229,7 +255,7 @@ max_fov_degrees = 151.927513
 near_distance = 0.005  # curvature radii along the optical axis
 look_sensitivity = 2.0  # radians per viewport width or height of motion
 zoom_sensitivity = 0.002  # multiplier in exp(-scroll * sensitivity)
-max_frame_seconds = 0.1  # maximum time advanced in one interactive frame
+max_frame_seconds = 0.1  # maximum physics step in seconds. Longer frames discard excess time.
 
 [vegetation]
 model_dir = "assets/plants"
@@ -238,6 +264,9 @@ seed = 0
 # Each Sun lists the species it supports. These values set the shared night
 # baseline, mesh dimensions, vertex colors and materials for each species.
 [vegetation.deciduous]
+# Each species accepts a collider table. Defaults fit the bark of the mature model.
+collider = { enabled = true, mesh_part = "bark", base_fraction = 0.01 }
+# To supply mature dimensions directly, use e.g. collider = { height = 0.035, radius = 0.003 }.
 height = 0.0625
 bark = [0.29, 0.14, 0.055]
 foliage = [0.28, 0.51, 0.10]

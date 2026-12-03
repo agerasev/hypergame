@@ -7,6 +7,7 @@ use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use crate::world::{MAX_SUNS, Material};
 
 pub(crate) mod observer;
+pub(crate) mod physics;
 pub(crate) mod stars;
 pub(crate) mod vegetation;
 
@@ -23,7 +24,10 @@ pub(crate) struct Config {
     pub ambient: AmbientLight,
     pub atmosphere: Air,
     pub stars: StarField,
+    #[serde(deserialize_with = "observer::read_observer")]
     pub observer: Observer,
+    #[serde(default)]
+    pub physics: physics::Physics,
     pub view: View,
     pub vegetation: Vegetation,
 }
@@ -137,6 +141,7 @@ pub(crate) struct HorosphereFog {
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Faces {
+    pub collidable: Option<bool>,
     #[serde(default)]
     pub opening_period: u32,
     pub exterior: Option<Material>,
@@ -146,6 +151,8 @@ pub(crate) struct Faces {
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Edges {
+    pub collidable: Option<bool>,
+    pub collision_width: Option<f64>,
     pub width: f64,
     pub exterior: Option<Material>,
     pub interior: Option<Material>,
@@ -257,6 +264,7 @@ impl Config {
                 .with_context(|| format!("horospheres[{i}]"))?;
         }
         self.observer.validate().context("observer")?;
+        self.physics.validate().context("physics")?;
         self.view.validate().context("view")?;
         self.vegetation.validate().context("vegetation")?;
         self.stars.validate().context("stars")?;
@@ -320,6 +328,91 @@ mod tests {
             Ok(())
         }
         check_fields(&table, &table, &mut Vec::new())
+    }
+
+    #[test]
+    fn jump_velocity_is_direct_and_legacy_heights_keep_their_takeoff_speed() -> Result<()> {
+        let velocity = |setting: &str, drag: f64| -> Result<f64> {
+            let mut table: toml::Table = toml::from_str(WORLD)?;
+            let observer = table["observer"].as_table_mut().unwrap();
+            observer.remove("jump_velocity");
+            observer.extend(toml::from_str::<toml::Table>(setting)?);
+            observer.insert("gravity".into(), 0.1125.into());
+            observer.insert("air_friction".into(), drag.into());
+            Ok(Config::parse(&toml::to_string(&table)?)?
+                .observer
+                .jump_velocity)
+        };
+        assert_eq!(velocity("jump_velocity = 0.3", 0.1)?, 0.3);
+        assert_eq!(velocity("jump_velocity = 0.3", 1.5)?, 0.3);
+        assert!((velocity("jump_height = 0.1", 0.1)? - 0.156739435193).abs() < 1e-12);
+        assert!((velocity("jump_height = 0.1", 0.0)? - 0.15).abs() < 1e-12);
+        assert_eq!(velocity("jump_height = 0.0", 1.5)?, 0.0);
+        let conflict = velocity("jump_height = 0.1\njump_velocity = 0.3", 0.1).unwrap_err();
+        assert!(
+            format!("{conflict:#}").contains("only one of jump_velocity and legacy jump_height")
+        );
+        for invalid in ["jump_velocity = nan", "jump_velocity = -0.5"] {
+            let error = velocity(invalid, 0.1).unwrap_err();
+            assert!(format!("{error:#}").contains("observer.jump_velocity"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn physics_tables_allow_partial_overrides_and_validate_each_field() -> Result<()> {
+        let baseline = Config::parse(WORLD)?;
+        let custom = Config::parse(&format!(
+            "{WORLD}\n[physics]\nground_friction = 0.25\n[physics.ground]\nstiffness = 1225.0\n[physics.solver]\ncontact_margin_fraction = 0.05"
+        ))?;
+        assert_eq!(baseline.physics.ground_friction, 1.0);
+        assert_eq!(custom.physics.ground_friction, 0.25);
+        assert_eq!(baseline.physics.ground.stiffness, 6400.);
+        assert_eq!(custom.physics.ground.stiffness, 1225.);
+        assert_eq!(custom.physics.ground.damping_ratio, 1.);
+        assert_eq!(custom.physics.obstacles.stiffness, 6400.);
+        assert_eq!(custom.physics.solver.contact_margin_fraction, 0.05);
+        let legacy = Config::parse(&format!(
+            "{WORLD}\n[physics.obstacles]\nfrequency = 35.0\n[physics.solver]\nstep_fraction = 0.1\ngravity_step_fraction = 0.2\nmax_substeps = 128"
+        ))?;
+        assert_eq!(legacy.physics.obstacles.stiffness, 1225.);
+        assert!(
+            Config::parse(&format!(
+                "{WORLD}\n[physics.ground]\nstiffness = 1225.0\nfrequency = 35.0"
+            ))
+            .is_err()
+        );
+        for (table, field, value) in [
+            ("physics", "min_support_normal_z", "1.1"),
+            ("physics", "speed_stiffening", "-1"),
+            ("physics", "ground_friction", "-1"),
+            ("physics", "ground_friction", "nan"),
+            ("physics.ground", "stiffness", "0"),
+            ("physics.obstacles", "frequency", "-1"),
+            ("physics.obstacles", "damping_ratio", "nan"),
+            ("physics.solver", "contact_margin_fraction", "-0.1"),
+            ("physics.solver", "rest_speed_fraction", "inf"),
+            ("physics", "walk_respnse", "1"),
+            ("vegetation.pine.collider", "base_fraction", "1.1"),
+            ("vegetation.pine.collider", "radius", "-1"),
+        ] {
+            let error =
+                Config::parse(&format!("{WORLD}\n[{table}]\n{field} = {value}")).unwrap_err();
+            assert!(format!("{error:#}").contains(field), "{error:#}");
+        }
+        let mut table: toml::Table = toml::from_str(WORLD)?;
+        table["observer"]
+            .as_table_mut()
+            .unwrap()
+            .insert("collider_radius_fraction".into(), 0.51.into());
+        assert!(
+            format!(
+                "{:#}",
+                Config::parse(&toml::to_string(&table)?).unwrap_err()
+            )
+            .contains("collider_radius_fraction")
+        );
+        Ok(())
     }
 
     #[test]

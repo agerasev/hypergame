@@ -44,12 +44,19 @@ FPS counts presented frames over half-second intervals of wall time.
 Switching focus away pauses movement, jumps and rendering, and releases mouse
 capture. Returning to the window resumes play from the paused position.
 
-In the supplied world, the observer stands `0.01875R` above Earth and walks at
-`0.1R` per second, where `R` is the curvature radius. Forward and sideways steps follow the ground
-even when looking straight up toward the Sun. A jump gives the observer an
-upward impulse along the ground normal. Under constant gravity, the observer
-rises about a quarter of their standing eye height and lands after 0.58 seconds.
-You can keep walking and turning during the jump.
+The observer has an upright capsule starting at their feet. Its height defaults to eye height. Walking moves the feet backward
+relative to the body. Friction with Earth pushes the walker forward. On release
+the feet stop moving relative to the body, so friction slows the walker. `walk_speed`
+sets the commanded foot speed. Available grip and air drag determine travel speed. Gravity
+pulls along the Earth normal, and a damped spring supports landings.
+Space sets the upward velocity to `observer.jump_velocity` when the feet touch
+Earth or the capsule touches a supporting obstacle. Gravity and air drag
+determine how high the walker rises. Walking input takes effect on Earth contact.
+
+Tree trunks have rounded ends and scale with the bark mesh and the individual
+tree's growth. By default, foliage and grass are passable. Visible horosphere faces are solid from
+both sides. The observer can pass through an opening wide enough for the capsule.
+An exposed edge band uses its configured width as the diameter of a rounded rail.
 
 ## Configuring a world
 
@@ -73,11 +80,12 @@ stays playable and the terminal reports the error. Correct the file and press **
 | `earth` | Earth material and ground grid |
 | `[[horospheres]]` | Ground location, signed height, rotation, hexagon edge length, face and edge materials |
 | `[[suns]]` | One Sun's ground location, perpendicular gap, disk, surface and air radiances, daytime ambient response and vegetation |
+| `physics` | Earth friction, walking response, support slope, ground and obstacle springs, contact margins and settling tolerances |
 | `ambient` | Shared night fill radiance |
 | `atmosphere` | Air layer thickness and background sky radiance |
 | `stars` | Stars per square curvature radius, seed, range of gaps above Earth, two RGB colors |
 | `vegetation` | Placement seed, night densities and size ranges, shapes, vertex colors and materials |
-| `observer`, `view` | Spawn, yaw and pitch, eye height, walk speed, jump height, gravity, window size, field of view, near clip, mouse sensitivity and frame time limit |
+| `observer`, `view` | Spawn, yaw and pitch, eye height, walk speed, jump velocity, gravity, air friction, window size, field of view, near clip, mouse sensitivity and frame time limit |
 
 Give each Sun a `[[suns]]` entry (up to three), or set `suns = []` at the
 top of the file for a world with only night ambient. Suns, horospheres and the observer
@@ -86,8 +94,12 @@ along Earth's reference geodesic, then `y` along the perpendicular geodesic
 there. Each Sun's `distance` is its perpendicular gap above that ground point.
 To migrate a config from the previous Y-up frame, negate the second component
 of `observer.spawn_ground` and of each object’s `ground_offset`.
-Keep a Sun that contributes air scattering above the air layer. Set `jump_height = 0`
+Keep a Sun that contributes air scattering above the air layer. Set `jump_velocity = 0`
 to disable jumping, or set `stars.density = 0` for a starless sky.
+The optional `observer.air_friction` defaults to `1.5` per second. It applies
+linear drag on all three velocity components. Set it to zero for drag-free motion.
+Jump velocity uses curvature radii per second. Worlds that specify the older
+`jump_height` setting load with the equivalent velocity for their gravity and air drag.
 
 `reflection` weights light arriving on the visible side, `transmission` weights
 light arriving on the opposite side, and `emission` adds the surface's own
@@ -110,6 +122,46 @@ takes on the blade’s color. Deciduous trees have a `bark` color and a `foliage
 color. Pines have a `bark` color and three foliage tiers named `foliage.lower`,
 `foliage.middle` and `foliage.upper`. Grass blades use `colors.root`,
 `colors.middle` and `colors.tip` under `vegetation.grass`.
+
+### Tuning movement and contact
+
+Press **R** to apply physics and collider edits. Each new field is optional. The
+sample world lists the defaults and units, including the advanced solver settings. [Sample configuration](config.toml)
+
+| Setting | Effect |
+| --- | --- |
+| `physics.walk_response` | Tangential force per unit of foot slip. Higher values reach the available grip at smaller slip speeds. |
+| `physics.ground_friction` | Dimensionless Earth grip coefficient (default 1). The maximum traction is this coefficient times the compressive ground force. Zero disables ground propulsion and braking. The low-gravity demo uses 8. |
+| `physics.ground`, `physics.obstacles` | Each spring has a `stiffness` in 1/s² and a `damping_ratio`. The latter sets the normal damping coefficient to `2 × damping_ratio × √stiffness` in 1/s. A ratio of 1 gives critical damping for the spring. Lower values permit more rebound. The obstacle spring acts on trunks, facets and rails. |
+| `physics.speed_stiffening` | Raises the obstacle stiffness at high speed. Zero uses the configured obstacle stiffness at every speed. |
+| `physics.min_support_normal_z` | Minimum upward component of a supporting contact. A value of 0.5 permits jumping from slopes up to 60 degrees. |
+| `observer.collider_height`, `observer.collider_radius_fraction` | Total capsule height in curvature radii and radius as a fraction of that height. A fraction of 0.5 makes a sphere. |
+| `physics.solver` | Sets the contact search margin and tolerances for coming to rest. |
+
+While surfaces touch, the outward acceleration is `max(0, preload + stiffness × penetration − damping × outward_speed)`.
+Earth's preload balances gravity when the feet rest on the surface. Obstacles have zero preload.
+The same law applies during landing and takeoff. Ground friction acts along the Earth surface.
+
+Physics advances once per frame by the smaller of the elapsed time and
+`view.max_frame_seconds`. Excess time is discarded. The frame uses one `phy`
+RK4 update with an implicit spring response for contacts. Drag and traction
+also use an implicit update when their response is too fast for RK4 at the
+current frame duration. Older configs with a spring `frequency`
+load with `stiffness = frequency²`. Previous adaptive substep settings are ignored.
+
+Each vegetation species accepts a `collider` table. Set `enabled = false` to
+make the species passable. Supply `height` and `radius` in curvature radii
+for a full-grown plant. Both dimensions scale with each instance's growth.
+For OBJ models, omitted dimensions come from `mesh_part` (default `"bark"`).
+The height comes from the top of the part and the radius from vertices in the
+lowest `base_fraction` of its height (default `0.01`). Plants without a bark part
+and procedural grass can use a capsule with both dimensions specified.
+
+For each horosphere, `faces.collidable` and `edges.collidable` override whether
+the corresponding part blocks movement. By default each part uses the presence
+of a material on either side. `edges.collision_width` sets the rail diameter in
+curvature radii and defaults to `edges.width`. Periodic face openings also apply
+to collisions.
 
 ### Plant models
 
@@ -258,6 +310,13 @@ its disk, illumination and vegetation rules. Suns can switch lighting detail
 with distance, and each horosphere can limit its interior and fog to nearby
 views. [Global objects](src/world/global.rs)
 
+Scene objects share a visitor interface for drawing and contact queries. Groups
+compose their local poses with the parent frame and can contain other groups.
+A contact query first checks the tile bound or the height range of an entire
+horosphere, then tests nearby trunk capsules or hexagonal facets. The renderer
+batches tile geometry in its local frame. [Scene objects](src/world/scene.rs) ·
+[Capsule contacts](src/physics/contact.rs)
+
 Each `Object<S>` has a shape, a hyperbolic pose, and a material. Earth, Sun,
 and stars use the `InfinitePlane` shape. Trees and grass use indexed Wgame
 polygons. A nearby faceted horosphere with an enabled interior uses one Wgame
@@ -277,7 +336,7 @@ normal. The optional `rotation = [x, y, z]` gives right-handed angles in
 degrees about successive local X, Y and Z axes. The default `[0, 0, 0]`
 puts the ideal point overhead. The vault sits at `[-1.6, -0.9]`. The hall
 starts at `[2.4, -1.4]` with rotation `[0, 90, -90]`, extending toward local
-+X. The walker follows Earth through these landmarks.
++X. The openings provide routes through the vault and hall.
 
 `edge_length` is the geodesic distance between adjacent hexagon corners in
 curvature radii. The corners lie on the local horosphere at chart height

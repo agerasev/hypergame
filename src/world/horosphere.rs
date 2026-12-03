@@ -5,7 +5,7 @@ use crate::{
     world::Material,
 };
 use anyhow::{Context, Result, ensure};
-use wgame::glam::DVec3;
+use wgame::glam::{DMat3, DVec3};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Horosphere {
@@ -35,7 +35,23 @@ pub(crate) struct HorosphereView<'a> {
     pub interior_in_range: bool,
 }
 
+impl HorosphereView<'_> {
+    pub(crate) fn chart_basis(&self) -> DMat3 {
+        let [_, x, y, z] =
+            self.shell_to_eye
+                .apply_vector([self.chart_eye.x, 1., 0., self.chart_eye.x]);
+        let forward = self.axis.cross(DVec3::new(x, y, z)).normalize();
+        DMat3::from_cols(forward.cross(self.axis), forward, self.axis)
+    }
+}
+
 impl PreparedHorosphere {
+    pub(crate) fn in_frame(&self, frame: Pose) -> Result<Self> {
+        let mut shell = *self;
+        shell.shape.pose = frame.chain(&shell.shape.pose)?;
+        Ok(shell)
+    }
+
     pub(crate) fn pose(&self) -> Pose {
         self.shape.pose
     }
@@ -47,6 +63,11 @@ impl PreparedHorosphere {
         {
             return Ok(None);
         }
+        Ok(Some(self.chart_in_frame(view)?))
+    }
+
+    pub(crate) fn chart_in_frame(&self, view: Pose) -> Result<HorosphereView<'_>> {
+        let shape = &self.shape;
         let shell_to_eye = view.chain(&shape.pose)?;
         let [w, x, y, z] = shell_to_eye.inverse()?.apply_vector([1.0, 0.0, 0.0, 0.0]);
         // h = 1/(W-Z). Use (W+Z)/(1+X²+Y²) on the +Z side to avoid cancellation.
@@ -57,14 +78,14 @@ impl PreparedHorosphere {
         };
         // The future null vector points toward the shell's ideal point in the eye frame.
         let [_, ax, ay, az] = shell_to_eye.apply_vector([1.0, 0.0, 0.0, 1.0]);
-        Ok(Some(HorosphereView {
+        Ok(HorosphereView {
             shape,
             interior_emission: self.interior_emission,
             shell_to_eye,
             chart_eye: DVec3::new(x * h, y * h, h),
             axis: DVec3::new(ax, ay, az).normalize(),
             interior_in_range: shape.interior_distance.is_some_and(|d| h >= (-d).exp()),
-        }))
+        })
     }
 }
 
@@ -114,6 +135,12 @@ impl config::Horosphere {
         }
         if let Some(edges) = self.edges {
             validate_sides(edges.exterior, edges.interior).context("edges")?;
+            ensure!(
+                edges
+                    .collision_width
+                    .is_none_or(|w| w.is_finite() && w > 0.0),
+                "edges.collision_width must be finite and positive"
+            );
             let half_width = (0.5 * edges.width).sinh() as f32;
             ensure!(
                 half_width.is_finite() && half_width > 0.0,

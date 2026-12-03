@@ -40,7 +40,7 @@ pitch_degrees = 0
 pitch_limit_degrees = 80
 height = 0.1
 walk_speed = 0.1
-jump_height = 0.01
+jump_velocity = 0.15159320  # upward takeoff speed, in curvature radii per second
 gravity = 1
 
 [view]

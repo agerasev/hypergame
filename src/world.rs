@@ -16,6 +16,7 @@ mod ground_cells;
 pub(crate) mod horosphere;
 mod material;
 mod plants;
+pub(crate) mod scene;
 mod stars;
 mod tiles;
 
@@ -24,6 +25,8 @@ pub(crate) use ground_cells::Patch;
 use ground_cells::RootSampler;
 pub(crate) use ground_cells::TileId;
 pub(crate) use material::Material;
+#[cfg(test)]
+pub(crate) use tiles::TileContents;
 pub(crate) use tiles::{GroundTile, Tiles};
 
 #[derive(Clone, Copy)]
@@ -64,6 +67,13 @@ impl World {
             tiles.place_on_ground(object)?;
         }
         Ok(Self { global, tiles })
+    }
+
+    pub(crate) fn within_reach(&mut self, ground: Pose, reach: f64) -> Result<WorldView<'_>> {
+        Ok(WorldView {
+            global: &self.global,
+            tiles: self.tiles.within_reach(ground, reach, &self.global.suns)?,
+        })
     }
 
     /// Globals apply their own view-distance rules. Only tiles stream with the observer.
