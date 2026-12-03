@@ -192,12 +192,12 @@ one tile can bring another into range. Each tile has a stable address and seed,
 so returning by a different route restores the same plants. [Pentagonal grid](src/world/ground_cells.rs)
 
 To place a building, rock, or other finite mesh on Earth, pass its
-`Object<Polygon>` to `World::place_on_ground` with a world-space pose, or
-supply it in the ground objects passed to `world::world` at construction.
+`Object<Polygon>` to `world.tiles.place_on_ground` with a world-space pose, or
+supply it in the ground objects passed to `World::new` at construction.
 The object's origin projected onto Earth selects its tile. Its height,
 orientation and material are preserved when the tile is loaded again. For
 structures spanning many tiles, place sections in their respective tiles so
-each section streams with the ground beneath it. [Ground objects](src/world.rs)
+each section streams with the ground beneath it. [Ground objects](src/world/tiles.rs)
 
 At each fragment, each Sun plane fills a disk of incoming directions. If the
 perpendicular distance to the Sun is `d` and the curvature radius is `R`,
@@ -249,6 +249,14 @@ while turning off its sky glow.
 [Atmosphere shader](src/atmosphere.wgsl)
 
 ## Shapes and materials
+
+`World::near` supplies the renderer with the global objects and the tiles
+intersecting the viewer’s ground-distance disk. It locates the home pentagon
+from the origin on each query, including after a teleport. Earth, the Suns,
+the atmosphere and the horospheres belong to `World.global`. Each Sun supplies
+its disk, illumination and vegetation rules. Suns can switch lighting detail
+with distance, and each horosphere can limit its interior and fog to nearby
+views. [Global objects](src/world/global.rs)
 
 Each `Object<S>` has a shape, a hyperbolic pose, and a material. Earth, Sun,
 and stars use the `InfinitePlane` shape. Trees and grass use indexed Wgame

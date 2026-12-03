@@ -1,31 +1,30 @@
-use std::{collections::BTreeMap, rc::Rc};
+use std::rc::Rc;
 
 use anyhow::{Context, Result, ensure};
-use ccgeom::{Geometry3, Hyperboloid3, Space3};
+use ccgeom::Space3;
 use wgame::{
     Library,
     glam::{Vec3, Vec4},
     shapes::{Mesh, Polygon, shader::Vertex},
 };
 
-use crate::{
-    atmosphere::Atmosphere,
-    config::{AmbientLight, Config, stars::StarField},
-    pose::Pose,
-};
+use crate::{config::Config, pose::Pose};
 
 mod ecology;
+mod global;
 mod ground_cells;
 pub(crate) mod horosphere;
 mod material;
 mod plants;
 mod stars;
+mod tiles;
 
-use ecology::Biomes;
+pub(crate) use global::{Global, MAX_SUNS, SunDetail, SunLight};
 pub(crate) use ground_cells::Patch;
-use ground_cells::{RootSampler, TileId};
+use ground_cells::RootSampler;
+pub(crate) use ground_cells::TileId;
 pub(crate) use material::Material;
-use plants::PlantModel;
+pub(crate) use tiles::{GroundTile, Tiles};
 
 #[derive(Clone, Copy)]
 pub struct Object<S> {
@@ -42,68 +41,38 @@ impl InfinitePlane {
     pub(crate) const NORMAL: [f64; 4] = [0.0, 0.0, 0.0, 1.0];
 }
 
-/// Instances batched for drawing in one Earth tile's coordinate frame.
-#[derive(Clone)]
-pub(crate) struct GroundTile {
-    pub pose: Pose,
-    pub meshes: Vec<Object<Polygon>>,
-    pub planes: Vec<Object<InfinitePlane>>,
+pub(crate) struct World {
+    pub global: Global,
+    pub tiles: Tiles,
 }
 
-/// Free objects use world poses. Tile-bounded objects use their owning tile's frame.
-#[derive(Default)]
-pub struct Objects {
-    pub horospheres: Vec<horosphere::PreparedHorosphere>,
-    pub meshes: Vec<Object<Polygon>>,
-    pub planes: Vec<Object<InfinitePlane>>,
-    pub tiles: Vec<Rc<GroundTile>>,
+pub(crate) struct WorldView<'a> {
+    pub global: &'a Global,
+    pub tiles: &'a [Rc<GroundTile>],
 }
 
-pub(crate) const MAX_SUNS: usize = 3;
-
-#[derive(Clone, Copy)]
-pub(crate) struct SunDetail {
-    pub noon: Pose,
-    pub altitude: f64,
-    pub range: [f64; 2],
-}
-
-impl SunDetail {
-    pub(crate) fn near_weight(self, view: Pose) -> Result<f32> {
-        let [_, x, y, z] = view
-            .chain(&self.noon)?
-            .inverse()?
-            .apply_vector([1., 0., 0., 0.]);
-        let distance = (x.hypot(y) / z.hypot(1.)).asinh();
-        let [start, end] = self.range;
-        let t = ((distance - start) / (end - start)).clamp(0., 1.);
-        Ok((1. - t * t * (3. - 2. * t)) as f32)
+impl World {
+    pub(crate) fn new(
+        library: &Library,
+        config: &Config,
+        patch: Patch,
+        placed: impl IntoIterator<Item = Object<Polygon>>,
+    ) -> Result<Self> {
+        let global = Global::new(config)?;
+        let mut tiles = Tiles::new(library, config, patch)?;
+        for object in placed {
+            tiles.place_on_ground(object)?;
+        }
+        Ok(Self { global, tiles })
     }
-}
 
-#[derive(Clone, Copy)]
-pub struct Sun {
-    pub(crate) detail: Option<SunDetail>,
-    pub pose: Pose,
-    pub surface_radiance: [f32; 3],
-    pub scattering_radiance: [f32; 3],
-    pub ambient: crate::config::SunAmbient,
-}
-
-pub struct World {
-    pub(crate) atmosphere: Atmosphere,
-    objects: Objects,
-    patch: Patch,
-    stars: StarField,
-    center: Option<TileId>,
-    active_offsets: Vec<usize>,
-    loaded: BTreeMap<TileId, usize>,
-    placed: BTreeMap<TileId, Vec<Object<Polygon>>>,
-    plants: Vec<PlantModel>,
-    vegetation_seed: u64,
-    biomes: Biomes,
-    pub suns: Vec<Sun>,
-    pub ambient: AmbientLight,
+    /// Globals apply their own view-distance rules. Only tiles stream with the observer.
+    pub(crate) fn near(&mut self, ground: Pose) -> Result<WorldView<'_>> {
+        Ok(WorldView {
+            global: &self.global,
+            tiles: self.tiles.near(ground, &self.global.suns)?,
+        })
+    }
 }
 
 /// Upload a static indexed mesh. Each vertex is (local upper-half-space point, RGB).
@@ -181,250 +150,9 @@ impl Samples {
     }
 }
 
-impl World {
-    pub(crate) fn center_tile(&self) -> Option<&TileId> {
-        self.center.as_ref()
-    }
-
-    /// Place a finite mesh at a world pose. Its foot on Earth selects the
-    /// streaming tile; the complete orientation and height are preserved.
-    pub fn place_on_ground(&mut self, mut object: Object<Polygon>) -> Result<()> {
-        let id = TileId::at(object.pose)?;
-        let frame = id.upright_frame()?;
-        object.pose = frame.inverse()?.chain(&object.pose)?;
-        if let Some(&index) = self.loaded.get(&id) {
-            // A previously prepared drawing may still refer to the old tile.
-            Rc::make_mut(&mut self.objects.tiles[index])
-                .meshes
-                .push(object.clone());
-        }
-        self.placed.entry(id).or_default().push(object);
-        Ok(())
-    }
-
-    /// Load whole tiles that intersect the observer's ground-distance disk.
-    pub fn objects_near(&mut self, eye: Pose) -> Result<&Objects> {
-        let (center, foot) = TileId::locate(eye)?;
-        let nearby = self.patch.tiles_near(foot);
-        if self.center_tile() != Some(&center)
-            || !nearby
-                .clone()
-                .map(|(index, _)| index)
-                .eq(self.active_offsets.iter().copied())
-        {
-            let mut tiles = Vec::with_capacity(self.objects.tiles.len());
-            let mut loaded = BTreeMap::new();
-            let mut active_offsets = Vec::with_capacity(self.active_offsets.len());
-            for (index, offset) in nearby {
-                let id = center.compose(offset);
-                let tile = match self.loaded.get(&id) {
-                    Some(&index) => Rc::clone(&self.objects.tiles[index]),
-                    None => Rc::new(self.load_tile(&id)?),
-                };
-                loaded.insert(id, tiles.len());
-                tiles.push(tile);
-                active_offsets.push(index);
-            }
-            self.objects.tiles = tiles;
-            self.loaded = loaded;
-            self.active_offsets = active_offsets;
-            self.center = Some(center);
-        }
-        Ok(&self.objects)
-    }
-
-    fn load_tile(&self, id: &TileId) -> Result<GroundTile> {
-        let pose = id.upright_frame()?;
-        let mut meshes = self.plants_in_tile(id, pose)?;
-        if let Some(placed) = self.placed.get(id) {
-            meshes.extend_from_slice(placed);
-        }
-        Ok(GroundTile {
-            pose,
-            meshes,
-            planes: stars::in_tile(&self.stars, id)?,
-        })
-    }
-
-    fn plants_in_tile(&self, tile: &TileId, frame: Pose) -> Result<Vec<Object<Polygon>>> {
-        let seed = tile.seed(self.vegetation_seed);
-        let biomes = self.biomes.in_frame(frame)?;
-        let sampler = RootSampler::new();
-        let mut meshes = Vec::new();
-        for plant in &self.plants {
-            biomes.sample_species(
-                seed,
-                plant.species,
-                plant.ecology,
-                &sampler,
-                |root, size, yaw| {
-                    let (shape, material) = plant.grown(size);
-                    meshes.push(Object {
-                        shape,
-                        pose: root.chain(&Pose::from_isometry(Hyperboloid3::rotate_z(yaw))?)?,
-                        material,
-                    });
-                    Ok(())
-                },
-            )?;
-        }
-        Ok(meshes)
-    }
-}
-
-pub fn world(
-    library: &Library,
-    config: &Config,
-    patch: Patch,
-    ground_objects: impl IntoIterator<Item = Object<Polygon>>,
-) -> Result<World> {
-    let earth = Pose::identity();
-    let mut planes = vec![Object {
-        shape: InfinitePlane,
-        pose: earth,
-        material: config.earth.material,
-    }];
-    let mut suns = Vec::with_capacity(config.suns.len());
-    let mut biomes = Vec::with_capacity(config.suns.len());
-    for source in &config.suns {
-        let noon = Pose::at_ground(source.ground_offset)?;
-        let pose = noon.move_local([0.0, 0.0, source.distance], [0.0; 3], 1.0)?;
-        biomes.push((noon, source.night_radius, source.vegetation));
-        planes.push(Object {
-            shape: InfinitePlane,
-            pose,
-            material: Material::emissive(source.disk_radiance),
-        });
-        suns.push(Sun {
-            detail: source.detail_range.map(|range| SunDetail {
-                noon,
-                altitude: source.distance,
-                range,
-            }),
-            pose,
-            surface_radiance: source.surface_radiance,
-            scattering_radiance: source.scattering_radiance,
-            ambient: source.ambient,
-        });
-    }
-    let mut world = World {
-        atmosphere: Atmosphere {
-            ground: earth,
-            height: config.atmosphere.height,
-            background: config.atmosphere.background,
-        },
-        objects: Objects {
-            planes,
-            horospheres: config
-                .horospheres
-                .iter()
-                .map(|horosphere| horosphere.object().map(horosphere::Horosphere::prepare))
-                .collect::<Result<_>>()?,
-            ..Objects::default()
-        },
-        center: None,
-        active_offsets: Vec::new(),
-        loaded: BTreeMap::new(),
-        placed: BTreeMap::new(),
-        patch,
-        stars: config.stars,
-        plants: plants::load(library, &config.vegetation)?,
-        vegetation_seed: config.vegetation.seed,
-        biomes: Biomes::new(biomes)?,
-        suns,
-        ambient: config.ambient,
-    };
-    for object in ground_objects {
-        world.place_on_ground(object)?;
-    }
-    Ok(world)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gpu_tests::headless_library;
-
-    #[test]
-    #[ignore = "requires a graphics adapter"]
-    fn placed_ground_meshes_survive_streaming_and_only_replace_their_own_tile() -> Result<()> {
-        let library = headless_library()?;
-        let mut config = Config::load(crate::config::test_world_path())?;
-        config.suns.clear();
-        config.stars.density = 2.0;
-        config.earth.grid.view_radius = 0.25;
-        let patch = Patch::new(&config.earth.grid, config.max_sites_per_tile())?;
-        let shape = mesh(
-            &library,
-            &[
-                ([0.0, 0.0, 1.0], [1.0; 3]),
-                ([0.1, 0.0, 1.0], [1.0; 3]),
-                ([0.0, 0.1, 1.0], [1.0; 3]),
-            ],
-            &[0, 1, 2],
-        )?;
-        let origin = TileId::default();
-        let id = origin.neighbor(0);
-        let frame = id.upright_frame()?;
-        let poses = [
-            frame.move_local([0.1, 0.1, 0.05], [0.2, 0.4, 0.1], 1.0)?,
-            frame.move_local([-0.2, 0.0, 0.04], [0.1, -0.7, -0.3], 1.0)?,
-        ];
-        let object = |pose| Object {
-            shape: shape.clone(),
-            pose,
-            material: Material::emissive([1.0, 0.2, 0.0]),
-        };
-        let mut world = world(&library, &config, patch, [object(poses[0])])?;
-        let loaded = |world: &World, id: &TileId| Rc::clone(&world.objects.tiles[world.loaded[id]]);
-        world.objects_near(Pose::identity())?;
-        let origin_tile = loaded(&world, &origin);
-        assert!(!world.loaded.contains_key(&id));
-        world.objects_near(Pose::at_ground([0.45, 0.0])?)?;
-        assert_eq!(world.center_tile(), Some(&origin));
-        let first = loaded(&world, &id);
-        assert!(!first.planes.is_empty());
-        world.objects_near(Pose::at_ground([0.7, 0.0])?)?;
-        assert_eq!(world.center_tile(), Some(&id));
-        assert!(Rc::ptr_eq(&first, &loaded(&world, &id)));
-        world.place_on_ground(object(poses[1]))?;
-        assert!(Rc::ptr_eq(&origin_tile, &loaded(&world, &origin)));
-        assert_eq!(first.meshes.len(), 1);
-        assert_eq!(loaded(&world, &id).meshes.len(), 2);
-
-        world.objects_near(Pose::at_ground([0.45, 0.0])?)?;
-        assert_eq!(loaded(&world, &id).meshes.len(), 2);
-        world.objects_near(Pose::at_ground([0.30, 0.0])?)?;
-        assert_eq!(world.center_tile(), Some(&origin));
-        assert!(!world.loaded.contains_key(&id));
-        world.objects_near(Pose::from_isometry(Hyperboloid3::shift_y(-6.0))?)?;
-        assert!(!world.loaded.contains_key(&id));
-        world.objects_near(frame)?;
-        let restored = loaded(&world, &id);
-        assert_eq!(restored.meshes.len(), 2);
-        assert_eq!(first.planes.len(), restored.planes.len());
-        for (original, regenerated) in first.planes.iter().zip(&restored.planes) {
-            assert_eq!(original.pose.components()?, regenerated.pose.components()?);
-            assert_eq!(original.material.emission, regenerated.material.emission);
-            assert_eq!(TileId::at(restored.pose.chain(&regenerated.pose)?)?, id);
-        }
-        for (mesh, pose) in restored.meshes.iter().zip(poses) {
-            let relative = pose.inverse()?.chain(&restored.pose.chain(&mesh.pose)?)?;
-            for axis in 0..4 {
-                let mut basis = [0.0; 4];
-                basis[axis] = 1.0;
-                let mapped = relative.apply_vector(basis);
-                assert!(
-                    mapped
-                        .into_iter()
-                        .zip(basis)
-                        .all(|(a, b)| (a - b).abs() < 1e-12)
-                );
-            }
-        }
-        Ok(())
-    }
-
     #[test]
     fn fractional_site_counts_keep_the_requested_mean() {
         for mean in [0.0_f64, 0.25, 2.0, 20.625] {

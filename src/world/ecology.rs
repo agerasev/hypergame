@@ -16,7 +16,7 @@ pub(crate) use crate::config::vegetation::Species;
 const ORIGIN: [f64; 4] = [1.0, 0.0, 0.0, 0.0];
 
 #[derive(Clone, Copy)]
-struct Biome {
+pub(super) struct Biome {
     // Maps points from the sampling frame to a ground frame centered at noon.
     to_noon: Pose,
     night_radius: f64,
@@ -24,6 +24,14 @@ struct Biome {
 }
 
 impl Biome {
+    pub(super) fn new(noon: Pose, night_radius: f64, vegetation: SunVegetation) -> Result<Self> {
+        Ok(Self {
+            to_noon: noon.inverse()?,
+            night_radius,
+            vegetation,
+        })
+    }
+
     fn radius(&self, root: [f64; 4]) -> f64 {
         let [_, x, y, _] = self.to_noon.apply_vector(root);
         x.hypot(y).asinh()
@@ -68,27 +76,16 @@ pub(crate) struct Biomes {
 }
 
 impl Biomes {
-    pub fn new(suns: impl IntoIterator<Item = (Pose, f64, SunVegetation)>) -> Result<Self> {
-        let mut biomes = Vec::new();
-        for (noon_pose, night_radius, vegetation) in suns {
-            biomes.push(Biome {
-                to_noon: noon_pose.inverse()?,
-                night_radius,
-                vegetation,
-            });
-        }
-        Ok(Self { biomes })
-    }
-
-    /// Compose tile-to-noon frames once before sampling the tile's local roots.
-    pub fn in_frame(&self, tile: Pose) -> Result<Self> {
-        let mut biomes = Vec::with_capacity(self.biomes.len());
-        for biome in &self.biomes {
-            biomes.push(Biome {
-                to_noon: biome.to_noon.chain(&tile)?,
-                ..*biome
-            });
-        }
+    /// Compose the Suns' biome frames with this tile once before sampling roots.
+    pub(super) fn in_frame<'a>(suns: impl Iterator<Item = &'a Biome>, tile: Pose) -> Result<Self> {
+        let biomes = suns
+            .map(|biome| {
+                Ok(Biome {
+                    to_noon: biome.to_noon.chain(&tile)?,
+                    ..*biome
+                })
+            })
+            .collect::<Result<_>>()?;
         Ok(Self { biomes })
     }
 
@@ -183,6 +180,15 @@ mod tests {
         night_size: [0.2; 2],
     };
 
+    fn biomes(suns: impl IntoIterator<Item = (Pose, f64, SunVegetation)>) -> Result<Biomes> {
+        Ok(Biomes {
+            biomes: suns
+                .into_iter()
+                .map(|(noon, radius, vegetation)| Biome::new(noon, radius, vegetation))
+                .collect::<Result<_>>()?,
+        })
+    }
+
     fn pines(profile: BiomeProfile) -> SunVegetation {
         SunVegetation {
             pine: Some(profile),
@@ -209,10 +215,10 @@ mod tests {
     fn sparse_night_population_survives_and_only_roots_inside_a_sun_disk_are_removed() -> Result<()>
     {
         let origin = Pose::identity();
-        let empty = Biomes::new([])?;
+        let empty = biomes([])?;
         let noon = Pose::from_isometry(Hyperboloid3::shift_x(0.4))?;
         let to_noon = noon.inverse()?;
-        let masked = Biomes::new([(origin, 0.32, EMPTY), (noon, 0.25, EMPTY)])?;
+        let masked = biomes([(origin, 0.32, EMPTY), (noon, 0.25, EMPTY)])?;
         let night = Ecology {
             night_density: 0.25 / FRAC_PI_2,
             ..NIGHT
@@ -246,9 +252,9 @@ mod tests {
             ..RING
         };
         let sun = (noon, 1.0, pines(profile));
-        let one = Biomes::new([sun])?;
-        let two = Biomes::new([sun, sun])?;
-        let no_density = Biomes::new([(
+        let one = biomes([sun])?;
+        let two = biomes([sun, sun])?;
+        let no_density = biomes([(
             noon,
             0.0,
             pines(BiomeProfile {
@@ -260,13 +266,16 @@ mod tests {
         let id = TileId::default().neighbor(2);
         let tile = id.upright_frame()?;
         let seed = id.seed(0);
-        let first = plants(&one.in_frame(tile)?, seed, NIGHT)?;
-        let both = plants(&two.in_frame(tile)?, seed, NIGHT)?;
+        let first = plants(&Biomes::in_frame(one.biomes.iter(), tile)?, seed, NIGHT)?;
+        let both = plants(&Biomes::in_frame(two.biomes.iter(), tile)?, seed, NIGHT)?;
         assert_eq!(first.len(), 12);
         assert_eq!(both.len(), 24);
         assert_eq!(&both[..12], first);
         assert!(both[12..].iter().all(|plant| !first.contains(plant)));
-        assert_eq!(plants(&two.in_frame(tile)?, seed, NIGHT)?, both);
+        assert_eq!(
+            plants(&Biomes::in_frame(two.biomes.iter(), tile)?, seed, NIGHT)?,
+            both
+        );
         Ok(())
     }
 
@@ -297,7 +306,7 @@ mod tests {
     #[test]
     fn sun_samples_follow_the_ring_density_and_size_law() -> Result<()> {
         let noon = Pose::from_isometry(Hyperboloid3::shift_x(12.0))?;
-        let field = Biomes::new([(noon, 0.0, pines(RING))])?.in_frame(noon)?;
+        let field = Biomes::in_frame(biomes([(noon, 0.0, pines(RING))])?.biomes.iter(), noon)?;
         let mut counts = [0_u32; 3];
         let bounds = [0.0, 0.24, 0.32, 0.55]; // These disks fit inside the pentagon.
         const SEEDS: u32 = 1024;

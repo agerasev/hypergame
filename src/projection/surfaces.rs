@@ -14,7 +14,7 @@ use wgpu::util::DeviceExt;
 use super::{Instance, Pose, Shader, plane_foot, projective_pair};
 use crate::{
     config::AmbientLight,
-    world::{InfinitePlane, MAX_SUNS, Material, Object, Sun},
+    world::{InfinitePlane, MAX_SUNS, Material, Object, SunLight},
 };
 
 pub(super) fn instance_capacity(device: &wgpu::Device) -> u64 {
@@ -55,7 +55,7 @@ pub(super) const SURFACES_PER_BATCH: usize = (16 * 1024) / size_of::<PlaneRecord
 const PLANE_BUFFER_SIZE: u64 = (SURFACES_PER_BATCH * size_of::<PlaneRecord>()) as u64;
 
 pub(super) struct SurfaceLights {
-    suns: Vec<Sun>,
+    suns: Vec<SunLight>,
     pub(super) layout: wgpu::BindGroupLayout,
     pub(super) horosphere_layout: wgpu::BindGroupLayout,
     parameters: wgpu::Buffer,
@@ -63,7 +63,11 @@ pub(super) struct SurfaceLights {
 }
 
 impl SurfaceLights {
-    pub(super) fn new(device: &wgpu::Device, suns: &[Sun], ambient: AmbientLight) -> Result<Self> {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        suns: &[SunLight],
+        ambient: AmbientLight,
+    ) -> Result<Self> {
         let mut words = LightParameters::default();
         let suns: Vec<_> = suns
             .iter()

@@ -65,15 +65,14 @@ impl Game {
             Some(current) => current.reconfigured(config.observer)?,
             None => Walker::new(config.observer)?,
         };
-        let mut world = world::world(library, config, patch, [])?;
-        let shader =
-            projection::shader(library, &world.suns, world.ambient, Some(world.atmosphere))?;
+        let mut world = world::World::new(library, config, patch, [])?;
+        let shader = projection::Shader::new(library, &world.global)?;
         let drawing = Self::drawing_at(&mut world, &shader, &walker)?;
         let minimap = config
             .view
             .show_minimap
             .then(|| -> Result<_> {
-                let map = Minimap::new(library, config)?;
+                let map = Minimap::new(library, &world.global)?;
                 let scene = map.prepare(walker.ground_pose(), &shader)?;
                 Ok((map, scene))
             })
@@ -94,7 +93,7 @@ impl Game {
         walker: &Walker,
     ) -> Result<projection::Drawing> {
         let eye = walker.eye_pose()?;
-        projection::prepare(world.objects_near(walker.ground_pose())?, eye, shader)
+        projection::prepare(world.near(walker.ground_pose())?, eye, shader)
     }
 
     fn step(&mut self, movement: Movement) -> Result<PoseChange> {

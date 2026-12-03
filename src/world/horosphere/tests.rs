@@ -1,10 +1,10 @@
 use super::Horosphere;
 use crate::{
     config::{AmbientLight, Edges, Faces},
-    gpu_tests::{headless_library, snapshot},
+    gpu_tests::{TestScene, headless_library, snapshot},
     pose::Pose,
     projection,
-    world::{self, InfinitePlane, Material, Object, Objects, Sun},
+    world::{self, InfinitePlane, Material, Object, SunLight},
 };
 use anyhow::{Result, ensure};
 use ccgeom::{EmbeddedIsometry, Hyperbolic3};
@@ -193,15 +193,15 @@ fn exterior_mesh_and_two_sided_shader_match_independently_rasterized_facets() ->
         }),
         edges: None,
     };
-    let reference = Objects {
+    let reference = TestScene {
         meshes: vec![Object {
             shape: world::mesh(&library, &vertices, &indices)?,
             pose,
             material,
         }],
-        ..Objects::default()
+        ..TestScene::default()
     };
-    let sun = Sun {
+    let sun = SunLight {
         detail: None,
         pose: pose.move_local([0.2, 0.3, -0.7], [0.5, 0.4, 0.0], 1.0)?,
         surface_radiance: [0.8, 0.5, 0.2],
@@ -220,23 +220,15 @@ fn exterior_mesh_and_two_sided_shader_match_independently_rasterized_facets() ->
         .render_texture(size, Default::default())?;
     for yaw in [0.0, 0.25] {
         let eye = pose.move_local([0.1, 0.05, -0.72], [0.0, PI + yaw, 0.0], 1.0)?;
-        let a = snapshot(
-            &mut target,
-            &camera,
-            &projection::prepare(&reference, eye, &shader)?,
-        )?;
+        let a = snapshot(&mut target, &camera, &reference.prepare(eye, &shader)?)?;
         assert!(a.data().iter().filter(|p| p.r.to_f32() > 0.02).count() > 400);
         for interior in [None, Some(Material::emissive([1.; 3]))] {
             horosphere.faces.as_mut().unwrap().interior = interior;
-            let shell_scene = Objects {
+            let shell_scene = TestScene {
                 horospheres: vec![horosphere.prepare()],
-                ..Objects::default()
+                ..TestScene::default()
             };
-            let b = snapshot(
-                &mut target,
-                &camera,
-                &projection::prepare(&shell_scene, eye, &shader)?,
-            )?;
+            let b = snapshot(&mut target, &camera, &shell_scene.prepare(eye, &shader)?)?;
             let differing = a
                 .data()
                 .iter()
@@ -292,9 +284,9 @@ fn shell_openings_depth_sidedness_and_ambient_are_independent() -> Result<()> {
         edges: None,
     };
     let mut center = |horosphere: Horosphere, eye: Pose, plane: Option<f64>| -> Result<_> {
-        let mut objects = Objects {
+        let mut objects = TestScene {
             horospheres: vec![horosphere.prepare()],
-            ..Objects::default()
+            ..TestScene::default()
         };
         if let Some(d) = plane {
             objects.planes.push(Object {
@@ -304,11 +296,7 @@ fn shell_openings_depth_sidedness_and_ambient_are_independent() -> Result<()> {
                 material: Material::emissive([0.0, 1.0, 0.0]),
             });
         }
-        let pixels = snapshot(
-            &mut target,
-            &camera,
-            &projection::prepare(&objects, eye, &shader)?,
-        )?;
+        let pixels = snapshot(&mut target, &camera, &objects.prepare(eye, &shader)?)?;
         Ok(pixels.data()[16 * 33 + 16])
     };
     let outside_h = 0.7_f64;
@@ -477,9 +465,9 @@ fn interior_fog_obeys_beer_lambert_through_openings_without_suns() -> Result<()>
     let mut render =
         |shells: Vec<Horosphere>, eye: Pose, plane: Option<f64>, fov| -> Result<Vec3> {
             let camera = Camera::new(library.state(), projection::camera_matrix(size, fov, 0.005));
-            let mut objects = Objects {
+            let mut objects = TestScene {
                 horospheres: shells.into_iter().map(Horosphere::prepare).collect(),
-                ..Objects::default()
+                ..TestScene::default()
             };
             if let Some(d) = plane {
                 objects.planes.push(Object {
@@ -488,11 +476,7 @@ fn interior_fog_obeys_beer_lambert_through_openings_without_suns() -> Result<()>
                     material: blue,
                 });
             }
-            let frame = snapshot(
-                &mut target,
-                &camera,
-                &projection::prepare(&objects, eye, &shader)?,
-            )?;
+            let frame = snapshot(&mut target, &camera, &objects.prepare(eye, &shader)?)?;
             let pixel = frame.data()[32 * 65 + 32];
             Ok(Vec3::new(
                 pixel.r.to_f32(),

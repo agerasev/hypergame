@@ -12,7 +12,10 @@ use super::{
     Shader, display_rgb,
     surfaces::{PlaneRecord, SurfaceLights, material_words, plane_record},
 };
-use crate::{config::Config, pose::Pose, world::MAX_SUNS};
+use crate::{
+    pose::Pose,
+    world::{Global, MAX_SUNS},
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Zeroable, bytemuck::Pod)]
@@ -50,7 +53,7 @@ pub(crate) struct Minimap {
 }
 
 impl Minimap {
-    pub(crate) fn new(library: &Library, config: &Config) -> Result<Self> {
+    pub(crate) fn new(library: &Library, global: &Global) -> Result<Self> {
         let state = library.state();
         let layout = SurfaceLights::layout_for(
             state.device(),
@@ -92,31 +95,26 @@ impl Minimap {
             &[],
         )?;
 
-        let suns = config.suns.iter().map(|sun| {
+        let suns = global.suns.iter().map(|sun| {
             let rgb = Vec3::from_array(sun.disk_radiance);
             let peak = rgb.max_element();
-            let color = if peak > 0.0 { rgb / peak } else { Vec3::ZERO };
-            (sun.ground_offset, Symbol::Sun, color)
+            Landmark {
+                anchor: sun.light.pose,
+                symbol: Symbol::Sun,
+                color: if peak > 0.0 { rgb / peak } else { Vec3::ZERO },
+            }
         });
-        let shells = config
-            .horospheres
-            .iter()
-            .map(|h| (h.ground_offset, Symbol::Horosphere, Vec3::ONE));
-        let landmarks = shells
-            .chain(suns)
-            .map(|(offset, symbol, color)| {
-                Ok(Landmark {
-                    anchor: Pose::at_ground(offset)?,
-                    symbol,
-                    color,
-                })
-            })
-            .collect::<Result<_>>()?;
+        let shells = global.horospheres.iter().map(|shell| Landmark {
+            anchor: shell.pose(),
+            symbol: Symbol::Horosphere,
+            color: Vec3::ONE,
+        });
+        let landmarks = shells.chain(suns).collect();
         Ok(Self {
             ground,
             layout,
             markers,
-            earth: material_words(config.earth.material),
+            earth: material_words(global.earth.material),
             landmarks,
         })
     }
@@ -160,10 +158,12 @@ impl Minimap {
             Ok(())
         };
         for landmark in &self.landmarks {
-            let [w, x, y, _] = view
+            let [w, x, y, z] = view
                 .chain(&landmark.anchor)?
                 .apply_vector([1.0, 0.0, 0.0, 0.0]);
-            let position = Vec2::new((x / (1.0 + w)) as f32, (y / (1.0 + w)) as f32);
+            // Project the landmark onto Earth before mapping its foot to the disk.
+            let denominator = z.hypot(1.0) + w;
+            let position = Vec2::new((x / denominator) as f32, (y / denominator) as f32);
             mark(position, landmark.symbol, landmark.color)?;
         }
         mark(Vec2::ZERO, Symbol::Observer, Vec3::ONE)?;

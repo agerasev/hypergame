@@ -1,4 +1,6 @@
 //! First-person projection for unit-curvature hyperbolic triangle meshes.
+use std::rc::Rc;
+
 use anyhow::{Context, Result, ensure};
 use ccgeom::Space3;
 use wgame::{
@@ -19,7 +21,10 @@ use crate::{
     atmosphere::{AirBindings, Atmosphere, SPRITE_SLICES},
     config::AmbientLight,
     fog::FogUpload,
-    world::{MAX_SUNS, Objects, Sun},
+    world::{
+        Global, GroundTile, InfinitePlane, MAX_SUNS, Object, SunLight, WorldView,
+        horosphere::PreparedHorosphere,
+    },
 };
 
 mod horospheres;
@@ -83,9 +88,20 @@ pub(crate) fn camera_matrix(
     )
 }
 
+impl Shader {
+    pub(crate) fn new(library: &Library, global: &Global) -> Result<Self> {
+        shader(
+            library,
+            &global.lights(),
+            global.ambient,
+            Some(global.atmosphere),
+        )
+    }
+}
+
 pub(crate) fn shader(
     library: &Library,
-    suns: &[Sun],
+    suns: &[SunLight],
     ambient: AmbientLight,
     atmosphere: Option<Atmosphere>,
 ) -> Result<Shader> {
@@ -274,10 +290,28 @@ impl Drawing {
     }
 }
 
-pub(crate) fn prepare(objects: &Objects, camera: Pose, shader: &Shader) -> Result<Drawing> {
+pub(crate) fn prepare(world: WorldView<'_>, camera: Pose, shader: &Shader) -> Result<Drawing> {
+    let planes: Vec<_> = world.global.planes().collect();
+    prepare_surfaces(
+        &planes,
+        &world.global.meshes,
+        &world.global.horospheres,
+        world.tiles,
+        camera,
+        shader,
+    )
+}
+
+pub(crate) fn prepare_surfaces(
+    global_planes: &[Object<InfinitePlane>],
+    global_meshes: &[Object<Polygon>],
+    horospheres: &[PreparedHorosphere],
+    tiles: &[Rc<GroundTile>],
+    camera: Pose,
+    shader: &Shader,
+) -> Result<Drawing> {
     let view = camera.inverse()?;
-    let shells = objects
-        .horospheres
+    let shells = horospheres
         .iter()
         .filter_map(|shell| shell.in_view(view).transpose())
         .collect::<Result<Vec<_>>>()?;
@@ -310,7 +344,7 @@ pub(crate) fn prepare(objects: &Objects, camera: Pose, shader: &Shader) -> Resul
     };
     let capacity = instance_capacity(shader.air.device()) as usize;
     let mut planes = Vec::new();
-    for chunk in objects.planes.chunks(capacity) {
+    for chunk in global_planes.chunks(capacity) {
         let mut scene = Scene::default();
         for plane in shader.plane_batch(chunk, view, shader.light.poses(), &shader.plane, &air)? {
             scene.add(&plane);
@@ -318,7 +352,7 @@ pub(crate) fn prepare(objects: &Objects, camera: Pose, shader: &Shader) -> Resul
         planes.push(scene.bake());
     }
     let mut meshes = Vec::new();
-    for chunk in objects.meshes.chunks(capacity) {
+    for chunk in global_meshes.chunks(capacity) {
         let mut scene = Scene::default();
         for mesh in shader.mesh_batch(chunk, view, shader.light.poses(), &shader.mesh, &air)? {
             scene.add(&mesh);
@@ -333,9 +367,7 @@ pub(crate) fn prepare(objects: &Objects, camera: Pose, shader: &Shader) -> Resul
         sky,
         planes,
         meshes,
-        tiles: shader
-            .tile_cache
-            .prepare(shader, &objects.tiles, view, atmosphere)?,
+        tiles: shader.tile_cache.prepare(shader, tiles, view, atmosphere)?,
     })
 }
 

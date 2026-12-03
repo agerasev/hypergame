@@ -5,7 +5,7 @@ use crate::{
     config::{AmbientLight, SunAmbient, test_world_path},
     pose::Pose,
     projection::{self, Drawing},
-    world::{self, InfinitePlane, Material, Object, Objects, Sun},
+    world::{self, InfinitePlane, Material, Object, SunLight},
 };
 use anyhow::Result;
 use futures::executor::block_on;
@@ -24,10 +24,32 @@ use wgame::{
     texture::RenderTexture,
 };
 
+/// Independent primitive scenes for probing the renderer.
+#[derive(Default)]
+pub(crate) struct TestScene {
+    pub planes: Vec<Object<InfinitePlane>>,
+    pub meshes: Vec<Object<wgame::shapes::Polygon>>,
+    pub horospheres: Vec<world::horosphere::PreparedHorosphere>,
+    pub tiles: Vec<std::rc::Rc<world::GroundTile>>,
+}
+
+impl TestScene {
+    pub fn prepare(&self, camera: Pose, shader: &projection::Shader) -> Result<Drawing> {
+        projection::prepare_surfaces(
+            &self.planes,
+            &self.meshes,
+            &self.horospheres,
+            &self.tiles,
+            camera,
+            shader,
+        )
+    }
+}
+
 const NO_AMBIENT: AmbientLight = AmbientLight { night: [0.0; 3] };
 
-fn plane_light(pose: Pose, surface_radiance: [f32; 3], scattering_radiance: [f32; 3]) -> Sun {
-    Sun {
+fn plane_light(pose: Pose, surface_radiance: [f32; 3], scattering_radiance: [f32; 3]) -> SunLight {
+    SunLight {
         detail: None,
         pose,
         surface_radiance,
@@ -106,7 +128,7 @@ fn moved_camera_sees_depth_ordered_triangles_in_a_distant_world_frame() -> Resul
         let frame = eye_at(foot, 0.0, 0.0)?;
         // Draw the red foreground first so a painter's-order renderer would
         // incorrectly show the blue background triangle at the red probe.
-        let mut objects = Objects {
+        let mut objects = TestScene {
             meshes: vec![
                 Object {
                     shape: near.clone(),
@@ -121,7 +143,7 @@ fn moved_camera_sees_depth_ordered_triangles_in_a_distant_world_frame() -> Resul
                     pose: frame.move_local([0.0, 0.0, -3_f64.ln()], [0.0; 3], 1.0)?,
                 },
             ],
-            ..Objects::default()
+            ..TestScene::default()
         };
 
         // With tan(half-FOV)=1, screen x is 32*(1+X/-Z). Moving the
@@ -140,7 +162,7 @@ fn moved_camera_sees_depth_ordered_triangles_in_a_distant_world_frame() -> Resul
             ),
         ] {
             let camera = frame.move_local([dx, 0.0, 0.0], [0.0, 0.0, roll], 1.0)?;
-            let drawing = projection::prepare(&objects, camera, &shader)?;
+            let drawing = objects.prepare(camera, &shader)?;
             let image = snapshot(&mut target, &projection_camera, &drawing)?;
             for ((x, y), expected) in [
                 (red, color::RED),
@@ -163,7 +185,7 @@ fn moved_camera_sees_depth_ordered_triangles_in_a_distant_world_frame() -> Resul
             pose: frame.move_local([0.0, 0.0, -0.7], [0.0; 3], 1.0)?,
             material: Material::emissive([0.0, 1.0, 0.0]),
         });
-        let drawing = projection::prepare(&objects, frame, &shader)?;
+        let drawing = objects.prepare(frame, &shader)?;
         let image = snapshot(&mut target, &projection_camera, &drawing)?;
         for (y, expected) in [(32, color::RED), (12, color::GREEN)] {
             assert_eq!(
@@ -174,7 +196,7 @@ fn moved_camera_sees_depth_ordered_triangles_in_a_distant_world_frame() -> Resul
         }
         // Growth scales the local mesh about its root before the hyperbolic pose.
         objects.meshes[0].shape = near.scale(0.5);
-        let smaller = projection::prepare(&objects, frame, &shader)?;
+        let smaller = objects.prepare(frame, &shader)?;
         let smaller = snapshot(&mut target, &projection_camera, &smaller)?;
         let red_area = |frame: &Image<Rgba<f16>>| {
             frame
@@ -275,18 +297,20 @@ fn queued_tile_drawings_match_global_meshes_and_planes_from_each_camera() -> Res
     };
     let tiles = vec![
         Rc::new(GroundTile {
+            placed: vec![],
             pose: ground,
-            planes: vec![star(-0.34, [0.8, 0.1, 0.0])?, star(0.37, [0.0, 0.7, 0.1])?],
-            meshes: vec![
+            stars: vec![star(-0.34, [0.8, 0.1, 0.0])?, star(0.37, [0.0, 0.7, 0.1])?],
+            plants: vec![
                 object(&triangle, [-0.21, 0.65, 0.10], 0.15, 0.85, [0.32, 0.0, 0.0])?,
                 object(&diamond, [0.0, 0.95, 0.23], -0.20, 0.95, [0.0, 0.32, 0.0])?,
                 object(&triangle, [-0.14, 0.73, 0.42], 0.04, 0.8, [0.32, 0.12, 0.0])?,
             ],
         }),
         Rc::new(GroundTile {
+            plants: vec![],
             pose: ground.move_local([0.4, 0.1, 0.0], [0.0, 0.0, 0.25], 1.0)?,
-            planes: vec![],
-            meshes: vec![object(
+            stars: vec![],
+            placed: vec![object(
                 &triangle,
                 [0.03, 0.62, 0.07],
                 0.1,
@@ -295,24 +319,24 @@ fn queued_tile_drawings_match_global_meshes_and_planes_from_each_camera() -> Res
             )?],
         }),
     ];
-    let mut global = Objects::default();
+    let mut global = TestScene::default();
     for tile in &tiles {
-        for mesh in &tile.meshes {
+        for mesh in tile.plants.iter().chain(&tile.placed) {
             global.meshes.push(Object {
                 pose: tile.pose.chain(&mesh.pose)?,
                 ..mesh.clone()
             });
         }
-        for plane in &tile.planes {
+        for plane in &tile.stars {
             global.planes.push(Object {
                 pose: tile.pose.chain(&plane.pose)?,
                 ..*plane
             });
         }
     }
-    let tiled = Objects {
+    let tiled = TestScene {
         tiles,
-        ..Objects::default()
+        ..TestScene::default()
     };
     let eyes = [
         eye_at(ground, 0.12, 0.0)?,
@@ -321,22 +345,14 @@ fn queued_tile_drawings_match_global_meshes_and_planes_from_each_camera() -> Res
             .move_local([0.0; 3], [FRAC_PI_2 - 0.04, 0.0, 0.02], 1.0)?,
     ];
     let mut reference = target()?;
-    let first = snapshot(
-        &mut reference,
-        &camera,
-        &projection::prepare(&global, eyes[0], &shader)?,
-    )?;
-    let second = snapshot(
-        &mut reference,
-        &camera,
-        &projection::prepare(&global, eyes[1], &shader)?,
-    )?;
+    let first = snapshot(&mut reference, &camera, &global.prepare(eyes[0], &shader)?)?;
+    let second = snapshot(&mut reference, &camera, &global.prepare(eyes[1], &shader)?)?;
 
     // Both drawings share static tile buffers. Each must see its own eye and
     // atmosphere even when the queue receives both command buffers together.
     let drawings = [
-        projection::prepare(&tiled, eyes[0], &shader)?,
-        projection::prepare(&tiled, eyes[1], &shader)?,
+        tiled.prepare(eyes[0], &shader)?,
+        tiled.prepare(eyes[1], &shader)?,
     ];
     let mut outputs = [target()?, target()?];
     for (output, drawing) in outputs.iter_mut().zip(drawings.iter()) {
@@ -417,6 +433,7 @@ fn configured_sun_disk_and_reflected_sunlight_have_independent_colors() -> Resul
     sun.distance = 1.0;
     sun.surface_radiance = [0.0, 0.0, 1.0];
     sun.ambient.color = [0.0; 3];
+    config.horospheres.clear();
     config.earth.grid.view_radius = 0.1;
     let size = (33, 33);
     let mut target = library
@@ -429,19 +446,15 @@ fn configured_sun_disk_and_reflected_sunlight_have_independent_colors() -> Resul
     ] {
         config.suns[0].disk_radiance = disk_radiance;
         let patch = world::Patch::new(&config.earth.grid, config.max_sites_per_tile())?;
-        let mut world = world::world(&library, &config, patch, [])?;
-        let shader = projection::shader(&library, &world.suns, NO_AMBIENT, None)?;
-        let surfaces = Objects {
-            planes: world.objects_near(Pose::identity())?.planes.clone(),
-            ..Objects::default()
-        };
+        let mut world = world::World::new(&library, &config, patch, [])?;
+        let shader = projection::shader(&library, &world.global.lights(), NO_AMBIENT, None)?;
         // Looking down measures reflected light from the same blue source in both cases.
         for (pitch, expected) in [
             (FRAC_PI_2, visible_disk),
             (-FRAC_PI_2, Vec3::Z / 1.0_f32.cosh().powi(2)),
         ] {
             let eye = eye_at(Pose::identity(), 0.1, pitch)?;
-            let drawing = projection::prepare(&surfaces, eye, &shader)?;
+            let drawing = projection::prepare(world.near(Pose::identity())?, eye, &shader)?;
             let image = snapshot(&mut target, &camera, &drawing)?;
             let pixel = image.data()[image.data().len() / 2];
             let actual = Vec3::new(pixel.r.to_f32(), pixel.g.to_f32(), pixel.b.to_f32());
@@ -478,9 +491,9 @@ fn minimap_matches_ground_light_and_keeps_landmarks_on_their_bearings() -> Resul
     config.horospheres.push(overlapping_shell);
     let mut walker = Walker::new(config.observer)?;
     let patch = world::Patch::new(&config.earth.grid, config.max_sites_per_tile())?;
-    let world = world::world(&library, &config, patch, [])?;
-    let shader = projection::shader(&library, &world.suns, world.ambient, None)?;
-    let map = minimap::Minimap::new(&library, &config)?;
+    let world = world::World::new(&library, &config, patch, [])?;
+    let shader = projection::shader(&library, &world.global.lights(), world.global.ambient, None)?;
+    let map = minimap::Minimap::new(&library, &world.global)?;
 
     // An odd 129-pixel map places the observer exactly at pixel (631,72).
     let size = (704, 516);
@@ -539,13 +552,13 @@ fn minimap_matches_ground_light_and_keeps_landmarks_on_their_bearings() -> Resul
     );
 
     // Look straight down at the ground points sampled by two map pixels.
-    let earth = Objects {
+    let earth = TestScene {
         planes: vec![Object {
             shape: InfinitePlane,
             pose: Pose::identity(),
             material: config.earth.material,
         }],
-        ..Objects::default()
+        ..TestScene::default()
     };
     let mut probe = library
         .texturing()
@@ -563,11 +576,7 @@ fn minimap_matches_ground_light_and_keeps_landmarks_on_their_bearings() -> Resul
             .ground_pose()
             .move_local([x, y, 0.0], [0.0; 3], 1.0)?;
         let eye = eye_at(foot, 0.1, -FRAC_PI_2)?;
-        let main = snapshot(
-            &mut probe,
-            &probe_camera,
-            &projection::prepare(&earth, eye, &shader)?,
-        )?;
+        let main = snapshot(&mut probe, &probe_camera, &earth.prepare(eye, &shader)?)?;
         let p = main.data()[16 * 33 + 16];
         let expected = Vec3::new(p.r.to_f32(), p.g.to_f32(), p.b.to_f32());
         assert!(
@@ -663,17 +672,17 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
         .texturing()
         .render_texture(size, Default::default())?;
     let camera = Camera::new(library.state(), projection::camera_matrix(size, 1.0, 0.005));
-    let mut render = |objects: &Objects, eye, light: &projection::Shader| {
-        let drawing = projection::prepare(objects, eye, light)?;
+    let mut render = |objects: &TestScene, eye, light: &projection::Shader| {
+        let drawing = objects.prepare(eye, light)?;
         snapshot(&mut target, &camera, &drawing)
     };
-    let plane = |pose, material| Objects {
+    let plane = |pose, material| TestScene {
         planes: vec![Object {
             shape: InfinitePlane,
             pose,
             material,
         }],
-        ..Objects::default()
+        ..TestScene::default()
     };
     let white = Material {
         reflection: [1.0; 3],
@@ -751,13 +760,13 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
     let h = (1.0_f64 - 0.2_f64.powi(2)).sqrt();
     let receiver = [[-0.16, -0.12, h], [0.16, -0.12, h], [0.0, 0.2, h]];
     let triangle = world::mesh(&library, &receiver.map(|point| (point, tint)), &[0, 1, 2])?;
-    let mesh = |material| Objects {
+    let mesh = |material| TestScene {
         meshes: vec![Object {
             shape: triangle.clone(),
             pose: plane_pose,
             material,
         }],
-        ..Objects::default()
+        ..TestScene::default()
     };
     let sunlight = [0.8, 0.45, 0.7];
     let night = [0.06, 0.09, 0.12];
@@ -807,7 +816,7 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
     // Tilt the vertex normals of a flat receiver. Their spatial components
     // interpolate to (0.5,0,1) on the axis; the analytic disk is above its
     // shading horizon, so irradiance scales with the inclination cosine.
-    let tilted = Objects {
+    let tilted = TestScene {
         meshes: vec![Object {
             shape: world::mesh_with_normals(
                 &library,
@@ -819,7 +828,7 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
             pose: Pose::identity(),
             material: white,
         }],
-        ..Objects::default()
+        ..TestScene::default()
     };
     check_center(
         &render(&tilted, above(Pose::identity(), 0.2)?, &light)?,
@@ -864,7 +873,7 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
     let fill = AmbientLight { night: [0.005; 3] };
     let with_fill = projection::shader(
         &library,
-        &[Sun {
+        &[SunLight {
             ambient: SunAmbient {
                 color: [0.145; 3],
                 response_factor: 1.5,
@@ -919,7 +928,7 @@ fn geodesic_plane_light_has_a_finite_disc_and_lights_diffuse_faces() -> Result<(
             response_factor: gap as f32,
             response_exponent: 1.0 + offset as f32,
         };
-        suns.push(Sun {
+        suns.push(SunLight {
             ambient: fill,
             ..plane_light(pose, color.to_array(), [0.0; 3])
         });
@@ -983,7 +992,7 @@ fn atmosphere_matches_rayleigh_quadrature_to_surfaces_and_open_sky() -> Result<(
     let horizon_pitch = -height.tanh().asin();
     // Use direct numerical quadrature of the finite solar disk's Rayleigh phase
     // moment at each position. This reference never solves a layer intersection.
-    let reference = |eye: Pose, limit: f64, sun: &Sun, transmission: &dyn Fn(f64) -> f64| {
+    let reference = |eye: Pose, limit: f64, sun: &SunLight, transmission: &dyn Fn(f64) -> f64| {
         let start = eye.apply_vector([1.0, 0.0, 0.0, 0.0]);
         let forward = eye.apply_vector([0.0, 0.0, 0.0, -1.0]);
         let step = limit / 16384.0;
@@ -1019,7 +1028,7 @@ fn atmosphere_matches_rayleigh_quadrature_to_surfaces_and_open_sky() -> Result<(
     ] {
         let foot = Pose::identity().move_local([0.0, -ground_offset, 0.0], [0.0; 3], 1.0)?;
         let eye = eye_at(foot, eye_height, pitch)?;
-        let mut objects = Objects::default();
+        let mut objects = TestScene::default();
         let emission = if let Some(distance) = hit {
             objects.planes.push(Object {
                 shape: InfinitePlane,
@@ -1036,7 +1045,7 @@ fn atmosphere_matches_rayleigh_quadrature_to_surfaces_and_open_sky() -> Result<(
         } else {
             f64::from(air.background[0])
         };
-        let drawing = projection::prepare(&objects, eye, &shader)?;
+        let drawing = objects.prepare(eye, &shader)?;
         let image = snapshot(&mut target, &camera, &drawing)?;
         let pixel = image.data()[32 * 65 + 32];
         let scattered: wgame::glam::DVec3 = suns
@@ -1075,13 +1084,13 @@ fn atmosphere_matches_rayleigh_quadrature_to_surfaces_and_open_sky() -> Result<(
         }),
         edges: None,
     };
-    let mut scene = Objects {
+    let mut scene = TestScene {
         planes: vec![Object {
             shape: InfinitePlane,
             pose: eye.move_local([0., 0., -distance], [0.; 3], 1.)?,
             material: Material::default(),
         }],
-        ..Objects::default()
+        ..TestScene::default()
     };
     for (clear, width) in [(0., 0.), (0.1, 0.3)] {
         shell.fog.start_distance = clear;
@@ -1098,11 +1107,7 @@ fn atmosphere_matches_rayleigh_quadrature_to_surfaces_and_open_sky() -> Result<(
             };
             (-density * integrated).exp()
         };
-        let frame = snapshot(
-            &mut target,
-            &camera,
-            &projection::prepare(&scene, eye, &shader)?,
-        )?;
+        let frame = snapshot(&mut target, &camera, &scene.prepare(eye, &shader)?)?;
         let p = frame.data()[32 * 65 + 32];
         let actual = Vec3::new(p.r.to_f32(), p.g.to_f32(), p.b.to_f32());
         let mut expected = wgame::glam::DVec3::X * (1.0 - transmission(distance));
@@ -1146,7 +1151,7 @@ fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Re
     let near = projection::shader(&library, &[sun], NO_AMBIENT, air)?;
     let lod = projection::shader(
         &library,
-        &[Sun {
+        &[SunLight {
             detail: Some(SunDetail {
                 noon,
                 altitude: height,
@@ -1163,7 +1168,7 @@ fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Re
         let [_, x, _, z] = base.inverse()?.chain(&emit)?.apply_vector([1., 0., 0., 0.]);
         let eye = base.move_local([0.; 3], [0., (-x).atan2(-z), 0.], 1.)?;
         for depth in [None, Some(0.3), Some(distance)] {
-            let mut scene = Objects::default();
+            let mut scene = TestScene::default();
             if let Some(d) = depth {
                 scene.planes.push(Object {
                     shape: InfinitePlane,
@@ -1172,11 +1177,7 @@ fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Re
                 });
             }
             let mut sample = |shader| -> Result<f32> {
-                let img = snapshot(
-                    &mut target,
-                    &camera,
-                    &projection::prepare(&scene, eye, shader)?,
-                )?;
+                let img = snapshot(&mut target, &camera, &scene.prepare(eye, shader)?)?;
                 Ok(img.data()[32 * 65 + 32].r.to_f32())
             };
             let expected = sample(&near)?;
@@ -1197,7 +1198,7 @@ fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Re
     }
     // The scattering-only Sun has no surface slot. The red Sun fades, and
     // the green Sun stays at full weight in the following slot.
-    let direct = Sun {
+    let direct = SunLight {
         ambient: SunAmbient {
             color: [0.3, 0., 0.],
             response_factor: 10_000.0,
@@ -1205,7 +1206,7 @@ fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Re
         },
         ..plane_light(sun.pose, [1., 0., 0.], [0.; 3])
     };
-    let steady = Sun {
+    let steady = SunLight {
         surface_radiance: [0., 1., 0.],
         ambient: SunAmbient {
             color: [0., 0.3, 0.],
@@ -1218,7 +1219,7 @@ fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Re
         &library,
         &[
             sun,
-            Sun {
+            SunLight {
                 detail: Some(SunDetail {
                     noon,
                     altitude: height,
@@ -1233,7 +1234,7 @@ fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Re
     )?;
     for (distance, weight) in [(0., 1.), (2., 0.5), (4., 0.)] {
         let eye = noon.move_local([distance, 0., 0.06], [0.; 3], 1.)?;
-        let scene = Objects {
+        let scene = TestScene {
             planes: vec![Object {
                 shape: InfinitePlane,
                 pose: eye.move_local([0., 0., -0.03], [0.; 3], 1.)?,
@@ -1244,14 +1245,10 @@ fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Re
                     ..Material::default()
                 },
             }],
-            ..Objects::default()
+            ..TestScene::default()
         };
         let mut sample = |shader| -> Result<[f32; 2]> {
-            let image = snapshot(
-                &mut target,
-                &camera,
-                &projection::prepare(&scene, eye, shader)?,
-            )?;
+            let image = snapshot(&mut target, &camera, &scene.prepare(eye, shader)?)?;
             let pixel = image.data()[32 * 65 + 32];
             Ok([pixel.r.to_f32(), pixel.g.to_f32()])
         };

@@ -12,7 +12,7 @@ use wgpu::util::DeviceExt;
 use crate::{
     fog::FogVolumes,
     pose::Pose,
-    world::{InfinitePlane, MAX_SUNS, Sun, SunDetail},
+    world::{InfinitePlane, MAX_SUNS, SunDetail, SunLight},
 };
 
 #[derive(Clone, Copy)]
@@ -89,7 +89,7 @@ impl AirBindings {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         atmosphere: Option<Atmosphere>,
-        suns: &[Sun],
+        suns: &[SunLight],
     ) -> Result<Self> {
         ensure!(
             suns.len() <= MAX_SUNS,

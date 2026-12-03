@@ -36,6 +36,10 @@ pub(crate) struct HorosphereView<'a> {
 }
 
 impl PreparedHorosphere {
+    pub(crate) fn pose(&self) -> Pose {
+        self.shape.pose
+    }
+
     pub(crate) fn in_view(&self, view: Pose) -> Result<Option<HorosphereView<'_>>> {
         let shape = &self.shape;
         if shape.materials().iter().all(Option::is_none)

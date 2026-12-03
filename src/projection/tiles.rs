@@ -35,7 +35,11 @@ impl BakedTile {
         let mut meshes = Vec::new();
         // Even a whole tile of identical objects must fit Wgame's instance buffers.
         let capacity = instance_capacity(shader.air.device()) as usize;
-        for chunk in tile.meshes.chunks(capacity) {
+        for chunk in tile
+            .plants
+            .chunks(capacity)
+            .chain(tile.placed.chunks(capacity))
+        {
             // Ground surfaces write depth. Group opaque instances by their rendering
             // resources, retaining first-seen batch order and insertion order within each.
             #[expect(
@@ -62,7 +66,7 @@ impl BakedTile {
         // All planes share a quad and bindings. Wgame batches their transforms
         // and materials into one instanced draw per buffer-sized chunk.
         let mut planes = Vec::new();
-        for chunk in tile.planes.chunks(capacity) {
+        for chunk in tile.stars.chunks(capacity) {
             let mut batch = Scene::default();
             for mesh in shader.plane_batch(
                 chunk,
@@ -104,10 +108,9 @@ impl TileCache {
         for chunk in tiles.chunks(frames_per_buffer) {
             let mut baked = Vec::new();
             let mut frames = Vec::new();
-            for tile in chunk
-                .iter()
-                .filter(|tile| !tile.meshes.is_empty() || !tile.planes.is_empty())
-            {
+            for tile in chunk.iter().filter(|tile| {
+                !tile.plants.is_empty() || !tile.stars.is_empty() || !tile.placed.is_empty()
+            }) {
                 let surface = match cache.entry(Rc::as_ptr(tile)) {
                     Entry::Occupied(entry) => entry.into_mut(),
                     Entry::Vacant(entry) => entry.insert(Rc::new(BakedTile::new(shader, tile)?)),

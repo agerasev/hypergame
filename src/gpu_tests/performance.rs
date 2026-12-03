@@ -57,8 +57,8 @@ fn median_p95_ms(times: &mut [Duration]) -> (f64, f64) {
 fn render_frame_times() -> Result<()> {
     let (config, patch) = benchmark_scene()?;
     let library = headless_library()?;
-    let mut world = world::world(&library, &config, patch, [])?;
-    let shader = projection::shader(&library, &world.suns, world.ambient, Some(world.atmosphere))?;
+    let mut world = world::World::new(&library, &config, patch, [])?;
+    let shader = projection::Shader::new(&library, &world.global)?;
     let (camera, mut target) = offscreen_view(&library, config.view)?;
     let mut views = Vec::new();
     if let Some(shell) = config.horospheres.first() {
@@ -87,7 +87,7 @@ fn render_frame_times() -> Result<()> {
             let yaw = 0.035 * (f64::from(i) * 0.17).sin();
             let eye = base.move_local([0.; 3], [0., yaw, 0.], 1.)?;
             let start = Instant::now();
-            let drawing = projection::prepare(world.objects_near(eye)?, eye, &shader)?;
+            let drawing = projection::prepare(world.near(eye)?, eye, &shader)?;
             target.clear(color::BLACK);
             drawing.draw(&mut target, &camera);
             submit_and_wait(&mut target)?;
@@ -114,7 +114,7 @@ fn walking_frame_times() -> Result<()> {
     let mut game = Game::new(&library, &config, patch, None)?;
     let (camera, mut target) = offscreen_view(&library, config.view)?;
 
-    let mut previous_tile = game.world.center_tile().cloned();
+    let mut previous_tile = world::TileId::at(game.walker.ground_pose())?;
     let mut within_tile = Vec::new();
     let mut crossings = Vec::new();
     // Warm up for one full traversal. Then walk the same path in both directions.
@@ -134,9 +134,9 @@ fn walking_frame_times() -> Result<()> {
             submit_and_wait(&mut target)?;
             let frame = start.elapsed();
 
-            let tile = game.world.center_tile();
-            let samples = if tile != previous_tile.as_ref() {
-                previous_tile = tile.cloned();
+            let tile = world::TileId::at(game.walker.ground_pose())?;
+            let samples = if tile != previous_tile {
+                previous_tile = tile;
                 &mut crossings
             } else {
                 &mut within_tile

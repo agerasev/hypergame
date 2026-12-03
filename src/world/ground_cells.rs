@@ -9,7 +9,8 @@ mod sampling;
 mod tile;
 
 pub(super) use sampling::{PLANT_SECTORS, RootSampler};
-pub(super) use tile::{TileId, circumradius};
+pub(crate) use tile::TileId;
+pub(super) use tile::circumradius;
 
 type Vector = [f64; 4];
 
@@ -177,6 +178,7 @@ impl Patch {
         })
     }
 
+    /// The home pentagon is always the first candidate and contains the foot.
     pub(super) fn tiles_near(
         &self,
         foot: Vector,
@@ -184,7 +186,9 @@ impl Patch {
         self.candidates
             .iter()
             .enumerate()
-            .filter(move |(_, tile)| tile.within_radius(foot, self.sinh_radius_squared))
+            .filter(move |(index, tile)| {
+                *index == 0 || tile.within_radius(foot, self.sinh_radius_squared)
+            })
             .map(|(index, tile)| (index, &tile.offset))
     }
 }
