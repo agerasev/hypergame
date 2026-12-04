@@ -7,8 +7,8 @@
   <link rel="icon" href="data:,">
   
 <script type="module">
-import init, * as bindings from './hypergame-45864f96811af69b.js';
-const wasm = await init({ module_or_path: './hypergame-45864f96811af69b_bg.wasm' });
+import init, * as bindings from './hypergame-25f491f3e1bdbaba.js';
+const wasm = await init({ module_or_path: './hypergame-25f491f3e1bdbaba_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -23,7 +23,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
     canvas { display: block; width: 100% !important; height: 100% !important; outline: none; touch-action: none; }
     #status { position: absolute; inset: 1rem auto auto 1rem; margin: 0; font: 1rem system-ui, sans-serif; pointer-events: none; }
   </style>
-<link rel="modulepreload" href="./hypergame-45864f96811af69b.js" crossorigin="anonymous" integrity="sha384-pvw2ukoYo0lwe34/FC9pPINZqfiBgdg3MnjekKyUaRjt23bVf9kcjKiCWaXxzpfB"><link rel="preload" href="./hypergame-45864f96811af69b_bg.wasm" crossorigin="anonymous" integrity="sha384-lQhM+JuaFAMbP/LNNg2zaKOMA06dc43tNg6Ay7AYh9QnyaZpFdUU5qndWvcXxBul" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./hypergame-25f491f3e1bdbaba.js" crossorigin="anonymous" integrity="sha384-pvw2ukoYo0lwe34/FC9pPINZqfiBgdg3MnjekKyUaRjt23bVf9kcjKiCWaXxzpfB"><link rel="preload" href="./hypergame-25f491f3e1bdbaba_bg.wasm" crossorigin="anonymous" integrity="sha384-1Nl8jIjkC0GqVVTk+CgXd5VCbtmEwfSYToBgFItHoYF3FIbFEdtCaYZBIPW4lVT1" as="fetch" type="application/wasm"></head>
 <body>
   <noscript>Enable JavaScript to play Hypergame.</noscript>
   <div id="content"><canvas id="canvas" tabindex="0" aria-label="Hypergame. Click to focus, walk with WASD, drag to look, and press Space to jump."></canvas></div>
