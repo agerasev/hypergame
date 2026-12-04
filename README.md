@@ -1,13 +1,22 @@
 # Hypergame
 
-Hypergame is a native first-person triangle rasterizer for hyperbolic space.
+Hypergame is a first-person triangle rasterizer for hyperbolic space.
 Its Earth and three Suns are geodesic planes. Each Sun is separated from Earth, as in the original
 [`hearth` example](https://github.com/agerasev/hypertrace/blob/20565c3ad9f441358e6a148b98416978133a85d7/main/examples/hearth.rs).
 Three faceted horospheres form a sky Moon, a half-buried vault, and a hall
 extending toward the horizon. The warm, red and blue Suns
 each light the surfaces and air around them. Stars show through the dark sky.
 
-From the repository root, run
+[Play Hypergame in a WebGPU-capable browser](https://agerasev.github.io/hypergame/).
+Click the game to focus it, walk with WASD or the arrow keys, drag to look,
+and press Space to jump. Tab toggles mouse capture and Escape releases it.
+
+To build the browser version, install Trunk and the `wasm32-unknown-unknown`
+Rust target, then run `trunk build --release --locked --public-url ./`.
+Serve the resulting `dist/` directory over HTTPS or localhost. The WebAssembly
+binary embeds the demo configuration and plant models.
+
+To play on the desktop, run from the repository root
 
 ```sh
 cargo run --release -- --config config.toml

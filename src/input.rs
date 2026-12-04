@@ -86,6 +86,7 @@ impl Controls {
             Key::Named(ArrowLeft) => self.walk.left[1] = pressed,
             Key::Named(ArrowUp) => self.walk.forward[1] = pressed,
             Key::Named(ArrowDown) => self.walk.back[1] = pressed,
+            #[cfg(not(target_arch = "wasm32"))]
             Key::Named(Escape) if fresh => self.actions.quit = true,
             Key::Character("r" | "R") if fresh => self.actions.reload = true,
             Key::Named(Space) if fresh => self.actions.jump = true,
@@ -220,6 +221,11 @@ impl Input {
 
     pub fn read(&self) -> (Actions, [f64; 2]) {
         let mut state = self.sink.controls.borrow_mut();
+        // The browser can release or reject a pointer lock independently.
+        #[cfg(target_arch = "wasm32")]
+        {
+            state.grabbed = crate::web::pointer_locked();
+        }
         (mem::take(&mut state.actions), state.walk.axes())
     }
 
@@ -228,6 +234,7 @@ impl Input {
             return Ok(());
         }
         window.set_cursor_grabbed(grabbed)?;
+        #[cfg(not(target_arch = "wasm32"))]
         window.raw().set_cursor_visible(!grabbed);
         self.sink.controls.borrow_mut().grabbed = grabbed;
         Ok(())

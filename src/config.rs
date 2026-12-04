@@ -1,5 +1,5 @@
 //! Runtime scene and viewer settings loaded from the requested TOML file.
-use std::{fs, path::Path};
+use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
@@ -227,14 +227,23 @@ impl Config {
         plants + self.stars.mean_per_tile().ceil() as u64
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load(path: &Path) -> Result<Self> {
-        let source = fs::read_to_string(path)
+        let source = std::fs::read_to_string(path)
             .with_context(|| format!("reading configuration {}", path.display()))?;
         let mut config = Self::parse(&source)
             .with_context(|| format!("invalid configuration {}", path.display()))?;
         if let Some(dir) = &mut config.vegetation.model_dir {
             *dir = path.parent().unwrap_or(Path::new("")).join(&*dir);
         }
+        Ok(config)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn load(_path: &Path) -> Result<Self> {
+        let mut config = Self::parse(include_str!("../config.toml"))?;
+        // The demo's OBJ files are compiled into the browser binary.
+        config.vegetation.model_dir = None;
         Ok(config)
     }
 

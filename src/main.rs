@@ -4,7 +4,9 @@ use std::{
     pin::pin,
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result};
+#[cfg(not(target_arch = "wasm32"))]
+use anyhow::{bail, ensure};
 use futures::future::{Either, select};
 use wgame::{
     Library, Window, WindowConfig,
@@ -25,6 +27,8 @@ mod projection;
 mod readout;
 mod smoke;
 mod walker;
+#[cfg(target_arch = "wasm32")]
+mod web;
 mod world;
 
 use config::{Config, observer::View};
@@ -279,6 +283,10 @@ async fn run(
         }
         game.draw(&mut frame, &camera)?;
         frame.present();
+        #[cfg(target_arch = "wasm32")]
+        if !presented {
+            web::status("");
+        }
         if let Some(title) = readout.title(Instant::now(), &game.walker) {
             raw.set_title(&title);
         }
@@ -296,6 +304,7 @@ async fn run(
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> Result<()> {
     let mut smoke = false;
     let mut path = None;
@@ -319,6 +328,15 @@ fn main() -> Result<()> {
         }
     }
     let path = path.context("missing required --config PATH; use --help")?;
+    play(path, smoke)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() -> Result<()> {
+    play("config.toml".into(), false)
+}
+
+fn play(path: PathBuf, smoke: bool) -> Result<()> {
     let (config, patch) = load_config(&path)?;
     let smoke = smoke.then(|| SmokeRun::new(config.observer, config.view.max_frame_seconds));
     let size = smoke
@@ -326,10 +344,15 @@ fn main() -> Result<()> {
         .map_or(config.view.window_size.into(), |_| SmokeRun::INITIAL_SIZE);
     let window_config = WindowConfig::default().title("Hypergame").size(size);
     wgame::app::entry(async move || {
-        wgame::within_window(window_config, async move |window| {
+        let result = wgame::within_window(window_config, async move |window| {
             run(window, path, config, patch, smoke).await
         })
-        .await
+        .await;
+        #[cfg(target_arch = "wasm32")]
+        if let Err(error) = &result {
+            web::status(&format!("Hypergame requires WebGPU. {error:#}"));
+        }
+        result
     });
     Ok(())
 }
