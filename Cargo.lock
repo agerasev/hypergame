@@ -1307,6 +1307,7 @@ dependencies = [
  "vecmat",
  "wgame",
  "wgpu",
+ "winit",
 ]
 
 [[package]]

@@ -11,6 +11,7 @@ use wgame::{
     app::time::Instant,
     gfx::{BakedScene, Camera, Target, types::color},
 };
+use winit::window::Fullscreen;
 
 mod atmosphere;
 mod config;
@@ -193,6 +194,13 @@ async fn run(
         {
             eprintln!("Unable to toggle mouse capture: {error}");
         }
+        if actions.toggle_fullscreen {
+            raw.set_fullscreen(
+                raw.fullscreen()
+                    .is_none()
+                    .then_some(Fullscreen::Borderless(None)),
+            );
+        }
         let old_view = game.view;
         if actions.reload || smoke.as_ref().is_some_and(SmokeRun::requests_reload) {
             let before = game.walker;
@@ -303,7 +311,7 @@ fn main() -> Result<()> {
             Some("--smoke") => smoke = true,
             Some("--help" | "-h") => {
                 println!(
-                    "hypergame --config PATH [--smoke]\nWASD/arrows to walk, Space to jump, left-drag to look.\nTab toggles mouse capture, scroll changes field of view, R reloads the config, Esc closes."
+                    "hypergame --config PATH [--smoke]\nWASD/arrows to walk, Space to jump, left-drag to look.\nTab toggles mouse capture, scroll changes field of view, F11 toggles fullscreen, R reloads the config, Esc closes."
                 );
                 return Ok(());
             }

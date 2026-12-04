@@ -16,6 +16,7 @@ toml = "1"
 vecmat = "0.7.9"
 wgame = { version = "0.2.0", default-features = false, features = ["desktop", "shapes"] }
 wgpu = { version = "30.0.1", default-features = false, features = ["std"] }
+winit = { version = "0.30.13", default-features = false }
 
 [dev-dependencies]
 futures = { version = "0.3", features = ["executor"] }

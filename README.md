@@ -15,8 +15,8 @@ cargo run --release -- --config config.toml
 
 Walk with WASD or the arrow keys. Left-drag to look, or press Tab to capture
 the mouse. The horizon stays level as you turn and look up or down. Press
-Space to jump and scroll to change the field of view. Press R to reload the
-config or Escape to close.
+Space to jump and scroll to change the field of view. Press F11 to toggle
+fullscreen on the current monitor, R to reload the config, or Escape to close.
 
 The upper-right mini-map shows Earth in the Poincaré disk with the same ground
 material, sunlight and night fill as the main view. The arrow marks your feet

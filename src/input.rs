@@ -21,6 +21,7 @@ pub(crate) struct Actions {
     pub reload: bool,
     pub jump: bool,
     pub toggle_grab: bool,
+    pub toggle_fullscreen: bool,
     pub scroll: f64,
     pub look: DVec2,
 }
@@ -88,6 +89,7 @@ impl Controls {
             Key::Named(Escape) if fresh => self.actions.quit = true,
             Key::Character("r" | "R") if fresh => self.actions.reload = true,
             Key::Named(Space) if fresh => self.actions.jump = true,
+            Key::Named(F11) if fresh => self.actions.toggle_fullscreen ^= true,
             Key::Named(Tab) if fresh => {
                 self.actions.toggle_grab ^= true;
                 self.actions.look = DVec2::ZERO;
@@ -240,6 +242,18 @@ impl Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fullscreen_toggles_once_per_fresh_press() {
+        const F11: Key<&str> = Key::Named(NamedKey::F11);
+        let mut controls = Controls::default();
+        controls.key(F11, true, true);
+        controls.key(F11, true, false);
+        controls.key(F11, false, false);
+        assert!(controls.actions.toggle_fullscreen);
+        controls.key(F11, true, true);
+        assert!(!controls.actions.toggle_fullscreen);
+    }
 
     #[test]
     fn a_focus_cycle_between_reads_keeps_only_new_controls() {
