@@ -7,8 +7,8 @@
   <link rel="icon" href="data:,">
   
 <script type="module">
-import init, * as bindings from './hypergame-33600895625fdbdd.js';
-const wasm = await init({ module_or_path: './hypergame-33600895625fdbdd_bg.wasm' });
+import init, * as bindings from './hypergame-45864f96811af69b.js';
+const wasm = await init({ module_or_path: './hypergame-45864f96811af69b_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -23,15 +23,15 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
     canvas { display: block; width: 100% !important; height: 100% !important; outline: none; touch-action: none; }
     #status { position: absolute; inset: 1rem auto auto 1rem; margin: 0; font: 1rem system-ui, sans-serif; pointer-events: none; }
   </style>
-<link rel="modulepreload" href="./hypergame-33600895625fdbdd.js" crossorigin="anonymous" integrity="sha384-abSRy40cEsbNLby8CRSOSQXx5axvOG3O/DWCGyi+7UaUtid5ouEU+daUoOGe49Si"><link rel="preload" href="./hypergame-33600895625fdbdd_bg.wasm" crossorigin="anonymous" integrity="sha384-Cu4HQ8mIl+Y1AZjpcqqhqvrKHj8s2Iz6kZn8l5W2xxeofBIu6TYkRMRwBHgA277z" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./hypergame-45864f96811af69b.js" crossorigin="anonymous" integrity="sha384-pvw2ukoYo0lwe34/FC9pPINZqfiBgdg3MnjekKyUaRjt23bVf9kcjKiCWaXxzpfB"><link rel="preload" href="./hypergame-45864f96811af69b_bg.wasm" crossorigin="anonymous" integrity="sha384-lQhM+JuaFAMbP/LNNg2zaKOMA06dc43tNg6Ay7AYh9QnyaZpFdUU5qndWvcXxBul" as="fetch" type="application/wasm"></head>
 <body>
   <noscript>Enable JavaScript to play Hypergame.</noscript>
   <div id="content"><canvas id="canvas" tabindex="0" aria-label="Hypergame. Click to focus, walk with WASD, drag to look, and press Space to jump."></canvas></div>
   <p id="status" role="status"></p>
   <script>
-    document.getElementById("status").textContent = navigator.gpu
+    document.getElementById("status").textContent = typeof WebGL2RenderingContext !== "undefined"
       ? "Loading Hypergame…"
-      : "Hypergame requires a WebGPU-capable browser with graphics acceleration enabled.";
+      : "Hypergame requires a WebGL2-capable browser with graphics acceleration enabled.";
   </script>
 </body>
 </html>
