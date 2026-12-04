@@ -12,8 +12,11 @@ struct ShellUniform {
 const ROW_PITCH = 0.8660254037844386;
 
 fn missing_face(id: vec2<f32>) -> bool {
-    let period = i32(shell.grid.y);
-    return period > 0 && all((vec2<i32>(id)+vec2<i32>(shell.grid.zw)) % vec2<i32>(max(1,period)) == vec2<i32>(0));
+    let period = u32(shell.grid.y);
+    // Divisibility is unchanged by sign. GLSL ES leaves signed remainder
+    // undefined for negative cell indices, which are common after rebasing.
+    let cell = vec2u(abs(vec2i(id) + vec2i(shell.grid.zw)));
+    return period > 0u && all(cell % vec2u(max(1u, period)) == vec2u(0u));
 }
 
 fn edge_margin(footprint: vec2<f32>) -> f32 {

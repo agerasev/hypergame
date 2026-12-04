@@ -399,8 +399,7 @@ fn shell_openings_depth_sidedness_and_ambient_are_independent() -> Result<()> {
             interior: Some(yellow),
         }),
     };
-    // A vertical ray at chart x just inside the right edge of cell (0,0).
-    let vertical = |x, h: f64, pitch| -> Result<Pose> {
+    let eye_at = |x, h: f64, pitch| -> Result<Pose> {
         let shift =
             EmbeddedIsometry::from_moebius(Hyperbolic3::horosphere(Complex::new(x, 0.0))).unwrap();
         ground.chain(&Pose::from_isometry(shift)?)?.move_local(
@@ -409,8 +408,26 @@ fn shell_openings_depth_sidedness_and_ambient_are_independent() -> Result<()> {
             1.0,
         )
     };
-    let rim_out = vertical(0.48, outside_h, PI)?;
-    let rim_in = vertical(0.48, 1.6, 0.0)?;
+    // Keep looking at the solid exterior of cell (-1,0) as the eye crosses
+    // the rebase boundary. Its index plus the opening phase goes from 2 to -1.
+    for eye_x in [-0.51, -0.49] {
+        let dx = -1.0 - eye_x;
+        let pitch =
+            (-2.0 * outside_h * dx).atan2(outside_h * outside_h - dx * dx - facet_h * facet_h);
+        let eye = eye_at(eye_x, outside_h, pitch)?;
+        for interior in [None, Some(blue)] {
+            let mut hall = shell(3, red);
+            hall.faces.as_mut().unwrap().interior = interior;
+            assert_eq!(
+                center(hall, eye, None)?,
+                color::RED.to_rgba_f16(),
+                "eye x={eye_x}, interior={interior:?}"
+            );
+        }
+    }
+    // A vertical ray at chart x just inside the right edge of cell (0,0).
+    let rim_out = eye_at(0.48, outside_h, PI)?;
+    let rim_in = eye_at(0.48, 1.6, 0.0)?;
     assert_eq!(center(parts, outside, None)?, color::RED.to_rgba_f16());
     assert_eq!(center(parts, inside, None)?, color::BLUE.to_rgba_f16());
     assert_eq!(center(parts, rim_out, None)?, color::GREEN.to_rgba_f16());
