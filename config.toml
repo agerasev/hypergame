@@ -55,7 +55,7 @@ grass = {
 [[suns]]
 detail_range = [4.0, 6.0]
 # A broad red Sun.
-ground_offset = [-8, 0]
+ground_offset = [-6, 0]
 distance = 1.6
 disk_radiance = [12.0, 0.8, 0.4]
 surface_radiance = [12.0, 6.0, 2.0]
@@ -90,7 +90,7 @@ cactus = {
 [[suns]]
 detail_range = [4.0, 6.0]
 # A small high-radiance blue Sun.
-ground_offset = [-3, 8]
+ground_offset = [-2, 6]
 night_radius = 4.0
 distance = 3.2
 disk_radiance = [120.0, 240.0, 360.0]
@@ -144,7 +144,7 @@ exterior.reflection = [400, 400, 400]
 
 # A half-buried vault. Periodic missing hexagons meet the ground at its rim.
 [[horospheres]]
-ground_offset = [-3.001, 10]
+ground_offset = [-2.01, 8]
 distance = -0.4
 rotation = [0, 0, 0]
 edge_length = 0.4
