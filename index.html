@@ -18,9 +18,9 @@
   <div id="content"><canvas id="canvas" tabindex="0" aria-label="Hypergame. Click to focus, walk with WASD, drag to look, and press Space to jump."></canvas></div>
   <p id="status" role="status"></p>
   <script>
-    document.getElementById("status").textContent = navigator.gpu
+    document.getElementById("status").textContent = typeof WebGL2RenderingContext !== "undefined"
       ? "Loading Hypergame…"
-      : "Hypergame requires a WebGPU-capable browser with graphics acceleration enabled.";
+      : "Hypergame requires a WebGL2-capable browser with graphics acceleration enabled.";
   </script>
 </body>
 </html>

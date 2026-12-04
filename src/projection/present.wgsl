@@ -1,6 +1,6 @@
 @group(0) @binding(0) var<uniform> projection: mat4x4f;
 @group(1) @binding(0) var scene_color: texture_2d<f32>;
-@group(1) @binding(1) var scene_depth: texture_depth_2d;
+@group(1) @binding(1) var scene_depth: texture_2d<f32>;
 override encode_display: bool = false;
 
 struct ScreenVertex {
@@ -27,7 +27,7 @@ struct ScenePixel {
     var rgb = color.rgb;
     if encode_display { rgb = encode_srgb(rgb); }
     // Restore the standard perspective depth for subsequent geometry on this target.
-    var depth = textureLoad(scene_depth, pixel, 0);
+    var depth = textureLoad(scene_depth, pixel, 0).r;
     if depth <= 0.5 {
         let end = 1.0 - 2.0 * depth;
         let radius = (1.0 - end*end) / (1.0 + end*end); // tanh(distance)

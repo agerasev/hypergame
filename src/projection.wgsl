@@ -1,4 +1,4 @@
-@group(2) @binding(1) var<uniform> surface_lights: array<array<vec4<f32>, MAX_SUNS>, SURFACES_PER_BATCH>;
+@group(2) @binding(1) var<uniform> surface_lights: array<vec4<f32>, MAX_SUNS * SURFACES_PER_BATCH>;
 
 // Quaternion components are scalar first. Vertex coordinates are (X,Y,Z,W).
 fn quat_mul(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {

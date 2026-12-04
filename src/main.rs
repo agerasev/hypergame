@@ -350,7 +350,7 @@ fn play(path: PathBuf, smoke: bool) -> Result<()> {
         .await;
         #[cfg(target_arch = "wasm32")]
         if let Err(error) = &result {
-            web::status(&format!("Hypergame requires WebGPU. {error:#}"));
+            web::status(&format!("Unable to start Hypergame with WebGL2. {error:#}"));
         }
         result
     });

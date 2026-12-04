@@ -33,11 +33,12 @@ impl GlowRenderer {
         medium_source: &str,
     ) -> Self {
         let device = graphics.device();
-        let texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
+        // The red channel of a depth view exposes its raw value on WebGL2 as well.
+        let texture = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Texture {
-                sample_type,
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
                 view_dimension: wgpu::TextureViewDimension::D2,
                 multisampled: false,
             },
@@ -45,14 +46,11 @@ impl GlowRenderer {
         };
         let depth_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Solar rectangle scene depth"),
-            entries: &[texture(0, wgpu::TextureSampleType::Depth)],
+            entries: &[texture(0)],
         });
         let present_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Linear scene color and depth"),
-            entries: &[
-                texture(0, wgpu::TextureSampleType::Float { filterable: false }),
-                texture(1, wgpu::TextureSampleType::Depth),
-            ],
+            entries: &[texture(0), texture(1)],
         });
         let source = format!("{medium_source}\n{}", include_str!("glow.wgsl"));
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {

@@ -7,7 +7,7 @@ Three faceted horospheres form a sky Moon, a half-buried vault, and a hall
 extending toward the horizon. The warm, red and blue Suns
 each light the surfaces and air around them. Stars show through the dark sky.
 
-[Play Hypergame in a WebGPU-capable browser](https://agerasev.github.io/hypergame/).
+[Play Hypergame in a WebGL2-capable browser](https://agerasev.github.io/hypergame/).
 Click the game to focus it, walk with WASD or the arrow keys, drag to look,
 and press Space to jump. Tab toggles mouse capture and Escape releases it.
 
@@ -215,6 +215,8 @@ Each `[[suns]]` entry can set a distance cutoff for the first-person view.
 Inside the rectangle each pixel evaluates the same scattering integral as
 the close view, up to the nearest opaque surface, including attenuation
 by horosphere fog. The luminous Sun disk has its own geometry and depth.
+On GPUs without blendable half-float render targets, the atmospheric shader
+evaluates distant glow across the whole view. The surface-lighting cutoff still applies.
 
 Each Sun owns a `[suns.vegetation]` table with one Gaussian ground-distance
 profile for each species it supports. Omit a species to give it no

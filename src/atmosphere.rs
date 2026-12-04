@@ -113,6 +113,7 @@ impl AirBindings {
         device: &wgpu::Device,
         atmosphere: Option<Atmosphere>,
         suns: &[SunLight],
+        can_blend_glow: bool,
     ) -> Result<Self> {
         ensure!(
             suns.len() <= MAX_SUNS,
@@ -147,7 +148,7 @@ impl AirBindings {
                 sources.push(AirSource {
                     pose: sun.pose,
                     color: scattering,
-                    rect: sun.glow_rect,
+                    rect: sun.glow_rect.filter(|_| can_blend_glow),
                 });
             }
         }

@@ -115,7 +115,16 @@ pub(crate) fn shader(
     let state = library.state();
     let device = state.device();
     let light = SurfaceLights::new(device, suns, ambient)?;
-    let air = AirBindings::new(device, atmosphere, suns)?;
+    let glow_format = state
+        .adapter()
+        .get_texture_format_features(glow::LINEAR_FORMAT);
+    let can_blend_glow = glow_format
+        .flags
+        .contains(wgpu::TextureFormatFeatureFlags::BLENDABLE)
+        && glow_format
+            .allowed_usages
+            .contains(wgpu::TextureUsages::RENDER_ATTACHMENT);
+    let air = AirBindings::new(device, atmosphere, suns, can_blend_glow)?;
     let linear_library = air.uses_rectangles().then(|| {
         Library::new(&Graphics::new(
             state.adapter().clone(),
@@ -143,11 +152,11 @@ pub(crate) fn shader(
             let b = model_matrix[1].xyz;
             let c = model_matrix[2].xyz;
             output.smooth_normal = mat3x3<f32>(cross(b,c), cross(c,a), cross(a,b)) * vertex.normal;
-            let planes = surface_lights[u32(instance.ambient_index.w)];
+            let base = u32(instance.ambient_index.w) * MAX_SUNS;
             output.ambient = instance.ambient_index.xyz;
-            output.sun_plane_0 = planes[0];
-            output.sun_plane_1 = planes[1];
-            output.sun_plane_2 = planes[2];
+            output.sun_plane_0 = surface_lights[base];
+            output.sun_plane_1 = surface_lights[base + 1u];
+            output.sun_plane_2 = surface_lights[base + 2u];
             output.reflection = instance.reflection_scale.xyz;
             output.transmission = instance.transmission;
             output.emission = instance.tex_color.rgb;
