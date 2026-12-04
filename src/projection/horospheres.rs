@@ -70,9 +70,10 @@ pub(super) fn config(shared_source: &str, display: &str, exterior_only: bool) ->
             fragment_depth = 1.0 - near / hit.travel;
             var lit = shell.opening.rgb;
             if !{exterior_only} || hit.part != DISTANT_OPENING {{
-                lit = surface_light(air.surface_weights.xyz, shell.materials[hit.part], shell.planes, hit.klein, hit.rho, hit.normal);
+                lit = surface_light(air.surface_enabled.xyz, shell.materials[hit.part], shell.planes, hit.klein, hit.rho, hit.normal);
             }}
-            let linear = {radiance}(lit, eye_ray, hit.rho / (1.0 + hit.travel));
+            let end = hit.rho / (1.0 + hit.travel);
+            let linear = {radiance}(lit, eye_ray, end);
             color = vec4<f32>({display}, 1.0);
         "))
 }

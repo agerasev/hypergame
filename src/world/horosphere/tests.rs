@@ -203,7 +203,7 @@ fn exterior_mesh_and_two_sided_shader_match_independently_rasterized_facets() ->
         ..TestScene::default()
     };
     let sun = SunLight {
-        detail: None,
+        glow_rect: None,
         pose: pose.move_local([0.2, 0.3, -0.7], [0.5, 0.4, 0.0], 1.0)?,
         surface_radiance: [0.8, 0.5, 0.2],
         scattering_radiance: [0.0; 3],

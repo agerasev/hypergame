@@ -114,9 +114,10 @@ pub(in crate::projection) fn config(source: &str, display: &str) -> ShaderConfig
             let rho = h*input.facet.z/input.chart_point.w;
             var lit = shell.opening.rgb;
             if edge || input.facet.w >= 0.5 {{
-                lit = surface_light(air.surface_weights.xyz, shell.materials[select(0u,2u,edge)],shell.planes,k,rho,input.normal);
+                lit = surface_light(air.surface_enabled.xyz, shell.materials[select(0u,2u,edge)],shell.planes,k,rho,input.normal);
             }} else if shell.opening.w == 0.0 {{ discard; }}
-            let linear = exterior_radiance(lit, input.eye_ray, rho/(1.0+length(k)));
+            let end = rho/(1.0+length(k));
+            let linear = exterior_radiance(lit, input.eye_ray, end);
             color = vec4<f32>({display},1.0);
         "))
 }

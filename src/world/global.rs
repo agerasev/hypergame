@@ -11,28 +11,25 @@ use crate::{
 pub(crate) const MAX_SUNS: usize = 3;
 
 #[derive(Clone, Copy)]
-pub(crate) struct SunDetail {
+pub(crate) struct GlowRect {
     pub noon: Pose,
-    pub altitude: f64,
-    pub range: [f64; 2],
+    pub switch_distance: f64,
+    pub half_size: [f64; 2],
 }
 
-impl SunDetail {
-    pub(crate) fn near_weight(self, view: Pose) -> Result<f32> {
-        let [_, x, y, z] = view
-            .chain(&self.noon)?
-            .inverse()?
-            .apply_vector([1., 0., 0., 0.]);
-        let distance = (x.hypot(y) / z.hypot(1.)).asinh();
-        let [start, end] = self.range;
-        let t = ((distance - start) / (end - start)).clamp(0., 1.);
-        Ok((1. - t * t * (3. - 2. * t)) as f32)
+impl GlowRect {
+    /// Return noon in the eye frame when the observer's foot on Earth reaches the cutoff.
+    pub(crate) fn distant_noon(self, view: Pose) -> Result<Option<Pose>> {
+        let noon = view.chain(&self.noon)?;
+        let [_, x, y, z] = noon.inverse()?.apply_vector([1., 0., 0., 0.]);
+        let ground_distance = (x.hypot(y) / z.hypot(1.)).asinh();
+        Ok((ground_distance >= self.switch_distance).then_some(noon))
     }
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct SunLight {
-    pub(crate) detail: Option<SunDetail>,
+    pub glow_rect: Option<GlowRect>,
     pub pose: Pose,
     pub surface_radiance: [f32; 3],
     pub scattering_radiance: [f32; 3],
@@ -52,10 +49,10 @@ impl Sun {
         Ok(Self {
             light: SunLight {
                 pose,
-                detail: source.detail_range.map(|range| SunDetail {
+                glow_rect: source.glow_switch_distance.map(|switch_distance| GlowRect {
                     noon,
-                    altitude: source.distance,
-                    range,
+                    switch_distance,
+                    half_size: source.glow_rect_half_size,
                 }),
                 surface_radiance: source.surface_radiance,
                 scattering_radiance: source.scattering_radiance,

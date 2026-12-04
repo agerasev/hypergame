@@ -189,20 +189,23 @@ and uploads one indexed Wgame mesh per configured species.
 Each Sun has a permanent noon at the foot of its perpendicular to Earth.
 As you walk away, its disk shrinks and approaches the horizon.
 
-Each Sun can set `detail_range = [start, end]` in its `[[suns]]` entry.
-Distances are measured on Earth from the observer’s ground position to that
-Sun’s noon point. The demo uses `[4.0, 6.0]` in curvature radii. Up to the
-first distance the renderer integrates the Sun disk lighting and atmospheric
-scattering. Between the two distances its direct, transmitted and ambient
-surface lighting fades out, and the analytic atmosphere blends into a
-precomputed sprite. Beyond the second distance only the sprite supplies
-that Sun’s atmospheric glow. The Sun disk retains its geometric depth and
-emission throughout. Omitting the range keeps full detail at every distance.
+Each `[[suns]]` entry can set a distance cutoff for the first-person view.
 
-The sprite stores cumulative scattering at successive depths, so a foreground
-surface can cut off the glow. Each sprite is baked from its Sun’s altitude
-and the atmosphere height when loading or reloading the world.
-[Atmosphere sprites](src/atmosphere/sprites.rs)
+- `glow_switch_distance = 6.0` uses full surface lighting and whole-view
+  atmospheric scattering while the observer’s foot on Earth is within 6
+  curvature radii of the Sun’s noon point. At or beyond that distance, the
+  Sun stops lighting surfaces and its glow is drawn on one rectangle.
+  Omit the cutoff to keep full lighting and whole-view scattering everywhere.
+- `glow_rect_half_size = [4.0, 2.5]` sets the horizontal and vertical radii
+  of the glow bounds in curvature radii. These are also the defaults. The
+  rectangle is centered on the noon point. Its width covers a ball of radius
+  4 there, and its height covers a ball of radius 2.5. At eye-to-noon distance
+  `d`, each radius `r` gives an angular half-size of `asin(sinh(r) / sinh(d))`.
+  If the eye is inside or on either ball, scattering covers the whole view.
+
+Inside the rectangle each pixel evaluates the same scattering integral as
+the close view, up to the nearest opaque surface, including attenuation
+by horosphere fog. The luminous Sun disk has its own geometry and depth.
 
 Each Sun owns a `[suns.vegetation]` table with one Gaussian ground-distance
 profile for each species it supports. Omit a species to give it no

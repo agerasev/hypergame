@@ -15,7 +15,6 @@ max_patch_sites = 1_048_576
 # Each Sun has its own noon point and independent disk, surface and air radiances.
 # Ambient color is the added daytime fill above the shared night level.
 [[suns]]
-detail_range = [4.0, 6.0]
 # Warm Sun at the world origin.
 ground_offset = [0.0, 0.0]
 distance = 3.0
@@ -29,6 +28,8 @@ ambient = {
 }
 # Ground distance from noon inside which this Sun excludes the night population.
 night_radius = 2.0
+glow_switch_distance = 6.0
+glow_rect_half_size = [4.0, 2.5]
 
 [suns.vegetation]
 # Density is plants per R². Size is a uniform range of species mesh scales.
@@ -53,7 +54,6 @@ grass = {
 }
 
 [[suns]]
-detail_range = [4.0, 6.0]
 # A broad red Sun.
 ground_offset = [-8, 0]
 distance = 1.6
@@ -66,6 +66,8 @@ ambient = {
   response_exponent = 1.0,
 }
 night_radius = 3.0
+glow_switch_distance = 6.0
+glow_rect_half_size = [4.0, 2.5]
 
 [suns.vegetation]
 grass = {
@@ -76,10 +78,11 @@ grass = {
 }
 
 [[suns]]
-detail_range = [4.0, 6.0]
 # A small high-radiance blue Sun.
 ground_offset = [-3, 8]
 night_radius = 4.0
+glow_switch_distance = 6.0
+glow_rect_half_size = [4.0, 2.5]
 distance = 3.2
 disk_radiance = [120.0, 240.0, 360.0]
 surface_radiance = [600.0, 800.0, 1000.0]

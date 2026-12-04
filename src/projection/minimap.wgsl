@@ -11,7 +11,7 @@ fn ground_color(p: vec2<f32>) -> vec4<f32> {
     // Inverse Poincaré projection: Klein XY and inverse hyperboloid W.
     let k = vec3<f32>(2.0 * p / (1.0 + r2), 0.0);
     let rho = (1.0 - r2) / (1.0 + r2);
-    let linear = surface_light(vec3(1.0), ground.material, ground.planes, k, rho, vec4<f32>(0,0,1,0));
+    let linear = surface_light(vec3u(1u), ground.material, ground.planes, k, rho, vec4<f32>(0,0,1,0));
     return map_color(linear, edge);
 }
 

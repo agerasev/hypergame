@@ -120,14 +120,15 @@ impl SurfaceLights {
         self.suns.iter().map(|sun| sun.pose)
     }
 
-    pub(super) fn weights(&self, view: Pose) -> Result<[f32; 4]> {
-        let mut weights = [0.0; 4];
-        for (slot, sun) in weights.iter_mut().zip(&self.suns) {
-            *slot = sun
-                .detail
-                .map_or(Ok(1.0), |detail| detail.near_weight(view))?;
+    pub(super) fn enabled(&self, view: Pose) -> Result<[u32; 4]> {
+        let mut enabled = [0; 4];
+        for (slot, sun) in enabled.iter_mut().zip(&self.suns) {
+            *slot = u32::from(match sun.glow_rect {
+                Some(rect) => rect.distant_noon(view)?.is_none(),
+                None => true,
+            });
         }
-        Ok(weights)
+        Ok(enabled)
     }
 
     pub(super) fn layout_for(
@@ -313,12 +314,12 @@ impl Shader {
                     suns.clone(),
                 )?);
             }
-            let [real, imag] = projective_pair(surface.relative)?;
+            let ([real, imag], scale) = projective_pair(surface.relative)?;
             let attributes = Instance {
                 real,
                 imag,
                 ambient_index: Vec3::from_array(material.ambient).extend(light_index as f32),
-                reflection: Vec3::from_array(material.reflection),
+                reflection_scale: Vec3::from_array(material.reflection).extend(scale),
                 transmission: Vec3::from_array(material.transmission),
             };
             instances.push((

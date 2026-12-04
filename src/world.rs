@@ -20,7 +20,7 @@ pub(crate) mod scene;
 mod stars;
 mod tiles;
 
-pub(crate) use global::{Global, MAX_SUNS, SunDetail, SunLight};
+pub(crate) use global::{Global, GlowRect, MAX_SUNS, SunLight};
 pub(crate) use ground_cells::Patch;
 use ground_cells::RootSampler;
 pub(crate) use ground_cells::TileId;

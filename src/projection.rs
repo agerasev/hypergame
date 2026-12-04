@@ -5,12 +5,12 @@ use anyhow::{Context, Result, ensure};
 use ccgeom::Space3;
 use wgame::{
     Library,
-    gfx::{BakedScene, Camera, DepthMode, Scene, Target},
+    gfx::{BakedScene, Camera, DepthMode, Graphics, Scene, Target},
     glam::{Mat4, Vec3, Vec4, camera::rh::proj::directx},
     shader::Attribute,
     shapes::{
         Mesh, Polygon,
-        material::MeshShader,
+        material::{MaterialBinding, MeshShader},
         prelude::ShapeFill,
         shader::{ShaderConfig, Vertex},
     },
@@ -18,7 +18,7 @@ use wgame::{
 
 use crate::pose::Pose;
 use crate::{
-    atmosphere::{AirBindings, Atmosphere, SPRITE_SLICES},
+    atmosphere::{AirBindings, Atmosphere, GlowPatch},
     config::AmbientLight,
     fog::FogUpload,
     world::{
@@ -28,6 +28,7 @@ use crate::{
     },
 };
 
+mod glow;
 mod horospheres;
 pub(crate) mod minimap;
 mod surfaces;
@@ -36,6 +37,7 @@ use surfaces::{SURFACES_PER_BATCH, SurfaceLights, instance_capacity};
 use tiles::{TileCache, TileDrawing};
 
 pub(crate) struct Shader {
+    glow: Option<Rc<glow::GlowRenderer>>,
     sky: MeshShader<()>,
     air: AirBindings,
     mesh: MeshShader<Instance>,
@@ -57,14 +59,14 @@ struct Instance {
     imag: Vec4,
     // xyz is the ambient response, w indexes the object-local Sun planes.
     ambient_index: Vec4,
-    reflection: Vec3,
+    reflection_scale: Vec4,
     transmission: Vec3,
 }
 
 #[derive(Attribute)]
 struct Varyings {
     eye_point: Vec4,
-    local_klein: Vec3,
+    local_klein: Vec4,
     smooth_normal: Vec3,
     sun_plane: [Vec4; MAX_SUNS],
     ambient: Vec3,
@@ -113,8 +115,21 @@ pub(crate) fn shader(
     let state = library.state();
     let device = state.device();
     let light = SurfaceLights::new(device, suns, ambient)?;
-    let air = AirBindings::new(device, state.queue(), atmosphere, suns)?;
-    let display = display_rgb(state.format());
+    let air = AirBindings::new(device, atmosphere, suns)?;
+    let linear_library = air.uses_rectangles().then(|| {
+        Library::new(&Graphics::new(
+            state.adapter().clone(),
+            device.clone(),
+            state.queue().clone(),
+            glow::LINEAR_FORMAT,
+        ))
+    });
+    let scene_library = linear_library.as_ref().unwrap_or(library);
+    let display = if linear_library.is_some() {
+        "linear"
+    } else {
+        display_rgb(state.format())
+    };
     let surface_vertex = |eye_point: &str| {
         format!(
             "
@@ -122,7 +137,7 @@ pub(crate) fn shader(
             let placed = place_vertex(instance.real, instance.imag, local);
             output.eye_point = {eye_point};
             output.position = view_matrix * output.eye_point;
-            output.local_klein = local.xyz;
+            output.local_klein = vec4f(local.xyz, instance.reflection_scale.w * air.tile_scale);
             // Spatial Lorentz normals are also Klein tangent-plane covectors.
             let a = model_matrix[0].xyz;
             let b = model_matrix[1].xyz;
@@ -133,33 +148,52 @@ pub(crate) fn shader(
             output.sun_plane_0 = planes[0];
             output.sun_plane_1 = planes[1];
             output.sun_plane_2 = planes[2];
-            output.reflection = instance.reflection;
+            output.reflection = instance.reflection_scale.xyz;
             output.transmission = instance.transmission;
             output.emission = instance.tex_color.rgb;
             output.color = view_color * vertex.color;
         "
         )
     };
-    let shared_source = format!(
-        "const MAX_SUNS: u32 = {MAX_SUNS}u;\nconst SURFACES_PER_BATCH: u32 = {SURFACES_PER_BATCH}u;\nconst MAX_FOG_VOLUMES: u32 = {}u;\nconst SPRITE_SLICES: u32 = {SPRITE_SLICES}u;\n{}",
+    let medium_source = format!(
+        "const MAX_SUNS: u32 = {MAX_SUNS}u;\nconst MAX_FOG_VOLUMES: u32 = {}u;\n{}\n{}",
         air.fog.capacity(),
-        concat!(
-            include_str!("lighting.wgsl"),
-            "\n",
-            include_str!("atmosphere.wgsl"),
-            "\n",
-            include_str!("fog.wgsl")
-        )
+        include_str!("atmosphere.wgsl"),
+        include_str!("fog.wgsl"),
     );
+    let shared_source = format!(
+        "const SURFACES_PER_BATCH: u32 = {SURFACES_PER_BATCH}u;\n{medium_source}\n{}\n{}",
+        include_str!("lighting.wgsl"),
+        include_str!("projection/srgb.wgsl"),
+    );
+    let glow = linear_library.as_ref().map(|l| {
+        Rc::new(glow::GlowRenderer::new(
+            l.state(),
+            state.format(),
+            &air.layout,
+            &medium_source,
+        ))
+    });
+    // Retain exp(-distance) for the glow pass. Perspective depth near the
+    // ideal boundary loses the foreground endpoint several radii from the eye.
+    let opaque = |mut config: ShaderConfig| {
+        if linear_library.is_some() {
+            config.writes_fragment_depth = true;
+            config
+                .fragment_color_source
+                .push_str("\nfragment_depth = 0.5 * (1.0 - end);");
+        }
+        config
+    };
     let mut config = ShaderConfig::default()
         .module_source(format!("{shared_source}\n{}", include_str!("projection.wgsl")))
         .varying(Varyings::bindings())
         .vertex_source(surface_vertex("placed"))
         .fragment_color_source(format!(
-            "let linear = radiance_to_surface(color.rgb * illuminate(input), input.eye_point); color = vec4<f32>({display}, color.a);"
+            "let end = surface_endpoint(input); let linear = medium_radiance(color.rgb * illuminate(input), input.eye_point.xyz, end); color = vec4<f32>({display}, color.a);"
         ));
     let layouts = [light.layout.clone(), air.layout.clone()];
-    let shapes = library.shapes().state();
+    let shapes = scene_library.shapes().state();
     let sky_config = config.clone()
         .vertex_source("
             let ndc = vertex.position.xy;
@@ -173,7 +207,7 @@ pub(crate) fn shader(
     let shell_shader = |config| {
         MeshShader::new(
             shapes,
-            config,
+            opaque(config),
             &[light.horosphere_layout.clone(), air.layout.clone()],
         )
     };
@@ -181,18 +215,19 @@ pub(crate) fn shader(
     let dense_exterior = shell_shader(horospheres::config(&shared_source, display, true))?;
     let two_sided = shell_shader(horospheres::config(&shared_source, display, false))?;
     let surface_shaders = |mut surface: ShaderConfig| -> Result<_> {
-        let global = MeshShader::new(shapes, surface.clone(), &layouts)?;
+        let global = MeshShader::new(shapes, opaque(surface.clone()), &layouts)?;
         surface.vertex_source =
             surface_vertex("place_vertex(air.tile_real, air.tile_imag, placed)");
-        Ok((global, MeshShader::new(shapes, surface, &layouts)?))
+        Ok((global, MeshShader::new(shapes, opaque(surface), &layouts)?))
     };
     let (mesh, tile_mesh) = surface_shaders(config.clone())?;
     // The two triangles cover a square. Only its open unit disk is in the plane.
     config
         .fragment_color_source
-        .push_str("\nif dot(input.local_klein, input.local_klein) >= 1.0 { discard; }");
+        .push_str("\nif dot(input.local_klein.xyz, input.local_klein.xyz) >= 1.0 { discard; }");
     let (plane, tile_plane) = surface_shaders(config)?;
     Ok(Shader {
+        glow,
         sky,
         exterior,
         dense_exterior,
@@ -228,7 +263,7 @@ fn plane_quad(library: &Library) -> Result<Polygon> {
     )?))
 }
 
-fn projective_pair(map: Pose) -> Result<[Vec4; 2]> {
+fn projective_pair(map: Pose) -> Result<([Vec4; 2], f32)> {
     let rows = map.components()?;
     // The sandwich is quadratic in the pair. A common scale on its two
     // quaternions only changes the homogeneous weight of the resulting point.
@@ -239,7 +274,10 @@ fn projective_pair(map: Pose) -> Result<[Vec4; 2]> {
         .copied()
         .map(f64::abs)
         .fold(0.0, f64::max);
-    Ok(rows.map(|row| Vec4::from_array(row.map(|v| (v / scale) as f32))))
+    Ok((
+        rows.map(|row| Vec4::from_array(row.map(|v| (v / scale) as f32))),
+        scale.recip().powi(2) as f32,
+    ))
 }
 
 /// In-plane translation to the perpendicular foot of the reference origin.
@@ -260,6 +298,8 @@ fn plane_foot(relative: Pose) -> Result<Pose> {
 }
 
 pub(crate) struct Drawing {
+    glow: Option<Rc<glow::GlowRenderer>>,
+    patches: Vec<GlowPatch>,
     fog: Option<FogUpload>,
     sky: Option<BakedScene>,
     planes: Vec<BakedScene>,
@@ -282,6 +322,16 @@ impl Drawing {
             fog.upload(target.encoder());
         }
         self.tiles.upload(target.encoder());
+        if let Some(glow) = &self.glow {
+            glow.draw(target, camera, &self.patches, |target| {
+                self.draw_scene(target, camera)
+            });
+        } else {
+            self.draw_scene(target, camera);
+        }
+    }
+
+    fn draw_scene(&self, target: &mut impl Target, camera: &Camera) {
         if let Some(sky) = &self.sky {
             target.render(camera, sky);
         }
@@ -352,12 +402,12 @@ pub(crate) fn prepare_surfaces(
         .filter_map(|shell| shell.in_view(view).transpose())
         .collect::<Result<Vec<_>>>()?;
     let fog = shader.air.fog.prepare(&shells)?;
-    let atmosphere = shader.air.words(
+    let (atmosphere, patches) = shader.air.words(
         view,
         fog.as_ref().map_or(0, FogUpload::count),
-        shader.light.weights(view)?,
+        shader.light.enabled(view)?,
     )?;
-    let air = shader.air.binding(&atmosphere);
+    let air = MaterialBinding::Uniforms(shader.air.binding(&atmosphere));
     let background = shader
         .air
         .sky_background()
@@ -399,6 +449,8 @@ pub(crate) fn prepare_surfaces(
         meshes.push(shader.horospheres(&shells, view, &air)?);
     }
     Ok(Drawing {
+        glow: shader.glow.clone(),
+        patches,
         fog,
         sky,
         planes,
@@ -454,8 +506,8 @@ mod tests {
     fn upload_removes_large_shared_world_motion_before_rounding() -> Result<()> {
         let camera = Pose::from_isometry(Hyperboloid3::shift_y(12.0))?;
         let offset = Pose::identity().move_local([0.15, 0.04, -0.7], [0.2, 0.1, -0.3], 1.0)?;
-        let relative = projective_pair(camera.inverse()?.chain(&camera.chain(&offset)?)?)?;
-        let local = projective_pair(offset)?;
+        let (relative, _) = projective_pair(camera.inverse()?.chain(&camera.chain(&offset)?)?)?;
+        let (local, _) = projective_pair(offset)?;
         assert!(relative[0].abs_diff_eq(local[0], 1e-6));
         assert!(relative[1].abs_diff_eq(local[1], 1e-6));
         Ok(())
@@ -464,7 +516,8 @@ mod tests {
     #[test]
     fn distant_boost_stays_bounded_and_projects_toward_the_ideal_point() -> Result<()> {
         let distance: f64 = 14.0;
-        let [real, imag] = projective_pair(Pose::from_isometry(Hyperboloid3::shift_z(-distance))?)?;
+        let ([real, imag], _) =
+            projective_pair(Pose::from_isometry(Hyperboloid3::shift_z(-distance))?)?;
         // A pure Z boost has a scalar real quaternion and a single imaginary
         // imag component. Its point action on the origin gives (W,0,0,Z).
         let a = real.x;

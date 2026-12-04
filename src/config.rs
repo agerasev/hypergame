@@ -71,7 +71,9 @@ pub(crate) struct GroundGrid {
 pub(crate) struct Sun {
     pub ground_offset: [f64; 2],
     pub night_radius: f64,
-    pub detail_range: Option<[f64; 2]>,
+    pub glow_switch_distance: Option<f64>,
+    #[serde(default = "Sun::default_glow_rect_half_size")]
+    pub glow_rect_half_size: [f64; 2],
     pub distance: f64,
     pub disk_radiance: [f32; 3],
     pub surface_radiance: [f32; 3],
@@ -81,6 +83,10 @@ pub(crate) struct Sun {
 }
 
 impl Sun {
+    fn default_glow_rect_half_size() -> [f64; 2] {
+        [4.0, 2.5]
+    }
+
     fn validate(&self, air_height: f64) -> Result<()> {
         ensure!(
             self.night_radius.is_finite() && self.night_radius >= 0.0,
@@ -92,12 +98,18 @@ impl Sun {
             self.distance.cosh() > 1.0 && self.distance > 0.0 && (origin_w as f32).is_finite(),
             "distance must be positive and the ground_offset and distance must be representable"
         );
-        if let Some([start, end]) = self.detail_range {
+        if let Some(distance) = self.glow_switch_distance {
             ensure!(
-                start >= 0.0 && end.is_finite() && start < end,
-                "detail_range must contain increasing finite nonnegative distances"
+                distance.is_finite() && distance > 0.0,
+                "glow_switch_distance must be finite and positive"
             );
         }
+        ensure!(
+            self.glow_rect_half_size
+                .iter()
+                .all(|v| v.is_finite() && *v > 0.0),
+            "glow_rect_half_size must contain two positive finite values"
+        );
         validate_rgb(self.disk_radiance).context("disk_radiance")?;
         validate_rgb(self.surface_radiance).context("surface_radiance")?;
         validate_rgb(self.scattering_radiance).context("scattering_radiance")?;
@@ -537,6 +549,40 @@ mod tests {
             .remove("disk_radiance");
         let error = Config::parse(&toml::to_string(&document)?).unwrap_err();
         assert!(error.to_string().contains("disk_radiance"));
+        Ok(())
+    }
+
+    #[test]
+    fn solar_glow_rectangle_settings_are_optional_and_validate_each_dimension() -> Result<()> {
+        let mut document: toml::Value = toml::from_str(WORLD)?;
+        let sun = document["suns"][0].as_table_mut().unwrap();
+        sun.remove("glow_switch_distance");
+        sun.remove("glow_rect_half_size");
+        let config = Config::parse(&toml::to_string(&document)?)?;
+        assert_eq!(config.suns[0].glow_switch_distance, None);
+        assert_eq!(config.suns[0].glow_rect_half_size, [4., 2.5]);
+
+        let sun = document["suns"][0].as_table_mut().unwrap();
+        sun.insert(
+            "glow_rect_half_size".into(),
+            toml::Value::try_from([3., 1.])?,
+        );
+        sun.insert("glow_switch_distance".into(), 8.5.into());
+        let config = Config::parse(&toml::to_string(&document)?)?;
+        assert_eq!(config.suns[0].glow_switch_distance, Some(8.5));
+        assert_eq!(config.suns[0].glow_rect_half_size, [3., 1.]);
+        for invalid in [0., -1., f64::INFINITY, f64::NAN] {
+            for (key, value) in [
+                ("glow_switch_distance", invalid.into()),
+                ("glow_rect_half_size", toml::Value::try_from([1., invalid])?),
+                ("glow_rect_half_size", toml::Value::try_from([invalid, 1.])?),
+            ] {
+                let mut bad = document.clone();
+                bad["suns"][0][key] = value;
+                let err = Config::parse(&toml::to_string(&bad)?).unwrap_err();
+                assert!(format!("{err:#}").contains(key));
+            }
+        }
         Ok(())
     }
 

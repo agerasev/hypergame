@@ -50,7 +50,7 @@ const NO_AMBIENT: AmbientLight = AmbientLight { night: [0.0; 3] };
 
 fn plane_light(pose: Pose, surface_radiance: [f32; 3], scattering_radiance: [f32; 3]) -> SunLight {
     SunLight {
-        detail: None,
+        glow_rect: None,
         pose,
         surface_radiance,
         scattering_radiance,
@@ -1137,8 +1137,8 @@ fn atmosphere_matches_rayleigh_quadrature_to_surfaces_and_open_sky() -> Result<(
 
 #[test]
 #[ignore = "requires a graphics adapter"]
-fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Result<()> {
-    use crate::{atmosphere::Atmosphere, world::SunDetail};
+fn far_sun_rectangle_tracks_the_analytic_glow_and_respects_foreground_depth() -> Result<()> {
+    use crate::{atmosphere::Atmosphere, world::GlowRect};
     let library = headless_library()?;
     let size = (65, 65);
     let camera = Camera::new(
@@ -1161,25 +1161,45 @@ fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Re
         background: [0.; 3],
     });
     let near = projection::shader(&library, &[sun], NO_AMBIENT, air)?;
+    let rectangular = |rgb, half_size| SunLight {
+        scattering_radiance: rgb,
+        glow_rect: Some(GlowRect {
+            noon,
+            switch_distance: 4.0,
+            half_size,
+        }),
+        ..sun
+    };
     let lod = projection::shader(
         &library,
-        &[SunLight {
-            detail: Some(SunDetail {
-                noon,
-                altitude: height,
-                range: [3.0, 5.0],
-            }),
-            ..sun
-        }],
+        &[
+            rectangular([1., 0., 0.], [4., 2.5]),
+            rectangular([0., 0.2, 0.], [3., 0.01]),
+        ],
         NO_AMBIENT,
         air,
     )?;
-    let emit = noon.move_local([0., 0., 0.18], [0.; 3], 1.)?;
-    for distance in [2., 4., 6.] {
+    let aim = |base: Pose, point: Pose| -> Result<Pose> {
+        let [_, x, _, z] = base
+            .inverse()?
+            .chain(&point)?
+            .apply_vector([1., 0., 0., 0.]);
+        base.move_local([0.; 3], [0., (-x).atan2(-z), 0.], 1.)
+    };
+    for distance in [3.99_f64, 4.01, 6., 10.] {
+        let camera = Camera::new(
+            library.state(),
+            projection::camera_matrix(size, 2.0 / distance.sinh(), 0.005),
+        );
         let base = noon.move_local([distance, 0., 0.06], [0.; 3], 1.)?;
-        let [_, x, _, z] = base.inverse()?.chain(&emit)?.apply_vector([1., 0., 0., 0.]);
-        let eye = base.move_local([0.; 3], [0., (-x).atan2(-z), 0.], 1.)?;
-        for depth in [None, Some(0.3), Some(distance)] {
+        for (altitude, depth, fog) in [
+            (0.18, None, false),
+            (0.18, Some(0.3), false),
+            (0.18, Some(distance), false),
+            (0., None, false),
+            (0., None, true),
+        ] {
+            let eye = aim(base, noon.move_local([0., 0., altitude], [0.; 3], 1.)?)?;
             let mut scene = TestScene::default();
             if let Some(d) = depth {
                 scene.planes.push(Object {
@@ -1188,27 +1208,54 @@ fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Re
                     material: Material::default(),
                 });
             }
-            let mut sample = |shader| -> Result<f32> {
+            if fog {
+                let shell = crate::world::horosphere::Horosphere {
+                    spacing: 0.3,
+                    pose: eye.move_local([0., 0., 0.5], [0., PI, 0.], 1.)?,
+                    interior_distance: Some(2.0),
+                    fog: crate::config::HorosphereFog {
+                        density: 0.15,
+                        ..Default::default()
+                    },
+                    faces: Some(crate::config::Faces {
+                        collidable: None,
+                        opening_period: 0,
+                        exterior: None,
+                        interior: Some(Material::emissive([0., 0., 0.2])),
+                    }),
+                    edges: None,
+                };
+                scene.horospheres.push(shell.prepare());
+            }
+            let mut sample = |shader| -> Result<Vec3> {
                 let img = snapshot(&mut target, &camera, &scene.prepare(eye, shader)?)?;
-                Ok(img.data()[32 * 65 + 32].r.to_f32())
+                let pixel = img.data()[32 * 65 + 32];
+                Ok(Vec3::new(
+                    pixel.r.to_f32(),
+                    pixel.g.to_f32(),
+                    pixel.b.to_f32(),
+                ))
             };
-            let expected = sample(&near)?;
+            let mut expected = sample(&near)?;
             let actual = sample(&lod)?;
             if depth.is_none() {
-                assert!(expected > 0.025 && actual > 0.025);
+                assert!(expected.x > 0.01, "missing glow at {distance}: {expected}");
             }
-            let tolerance = if distance <= 3. {
-                0.0
-            } else {
-                0.006 + expected * 0.10
-            };
+            if fog {
+                assert!(expected.z > 0.1);
+            }
+            // The narrow green rectangle excludes the ray above noon immediately
+            // after the switch. Both rectangles cover the ray through noon.
+            if distance > 4. && altitude > 0.0 {
+                expected.y = 0.;
+            }
             assert!(
-                (expected - actual).abs() <= tolerance,
-                "distance {distance}, depth {depth:?}: {actual} vs {expected}"
+                expected.abs_diff_eq(actual, 0.003),
+                "distance {distance}, depth {depth:?}, fog {fog}: {actual} vs {expected}"
             );
         }
     }
-    // The scattering-only Sun has no surface slot. The red Sun fades, and
+    // The scattering-only Sun has no surface slot. The red Sun switches off, and
     // the green Sun stays at full weight in the following slot.
     let direct = SunLight {
         ambient: SunAmbient {
@@ -1232,10 +1279,10 @@ fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Re
         &[
             sun,
             SunLight {
-                detail: Some(SunDetail {
+                glow_rect: Some(GlowRect {
                     noon,
-                    altitude: height,
-                    range: [1., 3.],
+                    switch_distance: 4.0,
+                    half_size: [4., 2.5],
                 }),
                 ..direct
             },
@@ -1244,7 +1291,7 @@ fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Re
         NO_AMBIENT,
         None,
     )?;
-    for (distance, weight) in [(0., 1.), (2., 0.5), (4., 0.)] {
+    for (distance, enabled) in [(0., true), (3.99, true), (4.01, false)] {
         let eye = noon.move_local([distance, 0., 0.06], [0.; 3], 1.)?;
         let scene = TestScene {
             planes: vec![Object {
@@ -1265,10 +1312,10 @@ fn far_sun_sprite_tracks_the_analytic_glow_and_respects_foreground_depth() -> Re
             Ok([pixel.r.to_f32(), pixel.g.to_f32()])
         };
         let [red, green] = sample(&full)?;
-        let [faded, unchanged] = sample(&gated)?;
+        let [gated_red, gated_green] = sample(&gated)?;
         assert!(red > 0. && green > 0.);
-        assert!((faded - weight * red).abs() < 0.004);
-        assert_eq!(unchanged, green);
+        assert_eq!(gated_red, if enabled { red } else { 0. });
+        assert_eq!(gated_green, green);
     }
     Ok(())
 }

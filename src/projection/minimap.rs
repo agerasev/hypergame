@@ -68,7 +68,11 @@ impl Minimap {
              fn map_color(linear: vec3<f32>, alpha: f32) -> vec4<f32> {{
                  return vec4<f32>({display}, clamp(alpha, 0.0, 1.0));
              }}",
-            include_str!("../lighting.wgsl"),
+            concat!(
+                include_str!("../lighting.wgsl"),
+                "\n",
+                include_str!("srgb.wgsl")
+            ),
             include_str!("minimap.wgsl"),
         ));
         let ground = MeshShader::new(

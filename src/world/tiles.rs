@@ -292,7 +292,7 @@ mod tests {
         let library = headless_library()?;
         let mut config = Config::load(crate::config::test_world_path())?;
         let sun = &mut config.suns[0];
-        sun.detail_range = Some([1.0, 2.0]);
+        sun.glow_switch_distance = Some(2.0);
         sun.vegetation.pine.as_mut().unwrap().peak_density = 40.0;
         let shell = &mut config.horospheres[0];
         shell.ground_offset = [0.0; 2];
@@ -304,11 +304,8 @@ mod tests {
             let ground = Pose::at_ground([x, 0.0])?;
             let view = world.near(ground)?;
             let eye_inverse = ground.inverse()?;
-            let detail = view.global.suns[0].light.detail.unwrap();
-            assert_eq!(
-                detail.near_weight(eye_inverse)?,
-                if near { 1.0 } else { 0.0 }
-            );
+            let rect = view.global.suns[0].light.glow_rect.unwrap();
+            assert_eq!(rect.distant_noon(eye_inverse)?.is_none(), near);
             let shell = view.global.horospheres[0].in_view(eye_inverse)?.unwrap();
             assert_eq!(shell.interior_in_range, near);
             view.tiles

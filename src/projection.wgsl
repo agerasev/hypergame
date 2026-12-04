@@ -18,8 +18,16 @@ fn place_vertex(real: vec4<f32>, imag: vec4<f32>, vertex: vec4<f32>) -> vec4<f32
     return vec4<f32>(xyz, w);
 }
 
+// exp(-distance) = sqrt(W²-|P|²)/(W+|P|). Evaluate the Lorentz norm
+// before the boost so a distant surface still clips the bright core of a Sun.
+fn surface_endpoint(input: VaryingData) -> f32 {
+    let k = input.local_klein.xyz;
+    let norm = input.local_klein.w * sqrt(max(0.0, 1.0 - dot(k,k)));
+    return min(1.0, norm / (input.eye_point.w + length(input.eye_point.xyz)));
+}
+
 fn illuminate(input: VaryingData) -> vec3<f32> {
-    let k = input.local_klein;
+    let k = input.local_klein.xyz;
     // The fragment's visible face points toward the eye; screen Y grows down.
     let face = cross(dpdy(k), dpdx(k));
     let material = SurfaceMaterial(input.ambient, input.reflection, input.transmission, input.emission);
@@ -28,7 +36,7 @@ fn illuminate(input: VaryingData) -> vec3<f32> {
     if rho2 <= 0.0 { return input.emission + input.ambient * lighting.night.rgb; }
     if all(input.reflection == vec3<f32>(0.0)) && all(input.transmission == vec3<f32>(0.0)) {
         if all(input.ambient == vec3<f32>(0.0)) { return input.emission; }
-        return surface_light(air.surface_weights.xyz, material, planes, k, sqrt(rho2), vec4<f32>(0.0));
+        return surface_light(air.surface_enabled.xyz, material, planes, k, sqrt(rho2), vec4<f32>(0.0));
     }
 
     // Orient the interpolated vertex normal to the visible side of the triangle.
@@ -44,5 +52,5 @@ fn illuminate(input: VaryingData) -> vec3<f32> {
     let normal2 = dot(n,n) - nw*nw;
     var normal = vec4<f32>(0.0);
     if normal2 > 0.0 { normal = vec4<f32>(n,nw) / sqrt(normal2); }
-    return surface_light(air.surface_weights.xyz, material, planes, k, sqrt(rho2), normal);
+    return surface_light(air.surface_enabled.xyz, material, planes, k, sqrt(rho2), normal);
 }
